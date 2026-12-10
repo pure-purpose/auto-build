@@ -18,8 +18,43 @@ runs:
         # so there is nothing to cache; caching would only emit a warning.
         enable-cache: false
 
-    - name: Setup depot tools
-      uses: 2ndlab/actions/setup-depot-tools@main
+    # Inlined from 2ndlab/actions/setup-depot-tools without its actions/cache
+    # usage. That action cached depot_tools under a constant key and then ran
+    # `git fetch`/`git checkout` inside the restored directory, so a dirty
+    # worktree (depot_tools' bootstrap sets core.autocrlf=false on a tree that
+    # was checked out with autocrlf=true) made every update abort with
+    # "local changes would be overwritten by checkout". Cloning fresh each run
+    # is cheap and always starts from a clean tree.
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+
+    - name: Checkout depot_tools
+      shell: bash
+      run: git clone --depth=1 --no-tags --single-branch https://chromium.googlesource.com/chromium/tools/depot_tools.git
+
+    - name: Setup depot tools PATH
+      shell: bash
+      run: echo "$GITHUB_WORKSPACE/depot_tools" >> $GITHUB_PATH
+
+    - name: Setup depot tools Windows ENV
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" == "Windows" ]; then
+          echo "DEPOT_TOOLS_WIN_TOOLCHAIN=0" >> $GITHUB_ENV
+        fi
+
+    - name: Configure Git
+      shell: bash
+      run: |
+        git config --global user.name "GitHub Actions"
+        git config --global user.email "actions@github.com"
+        git config --global depot-tools.allowGlobalGitConfig true
+
+    - name: Update depot_tools
+      shell: bash
+      run: update_depot_tools
 
     - name: Setup PATH and ENV
       shell: nu {0}
