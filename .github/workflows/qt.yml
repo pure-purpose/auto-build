@@ -6,7 +6,7 @@ on:
       toolchain:
         type: choice
         options: [all, msvc, clang-cl, mingw-gcc, llvm-mingw]
-      msvc_version: {description: VS 2022 release (also for clang-cl), type: string, default: latest}
+      msvc_version: {description: VS 2026 Stable (also for clang-cl), type: string, default: latest}
       clang_cl_version: {description: LLVM version, type: string, default: latest}
       mingw_gcc_version: {description: MinGW GCC release tag, type: string, default: latest}
       llvm_mingw_version: {description: LLVM-MinGW release tag, type: string, default: latest}

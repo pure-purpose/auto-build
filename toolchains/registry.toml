@@ -1,5 +1,5 @@
 [msvc]
-history = "https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-history"
+history = "https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history"
 
 [clang-cl]
 repo = "llvm/llvm-project"

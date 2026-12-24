@@ -20,7 +20,7 @@ GitHub Release 使用仓库 GITHUB_TOKEN，需要允许 Actions 写入 Contents 
 
 | toolchain | 输入 | 来源及精确版本格式 | 链接与指令集 |
 | --- | --- | --- | --- |
-| msvc | msvc_version | [VS 2022 Current](https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-history) 的产品版本，如 17.14.47 | cl /GL + link /LTCG，/arch:AVX2 |
+| msvc | msvc_version | [VS 2026 Stable](https://learn.microsoft.com/en-us/visualstudio/releases/2026/release-history) 的产品版本，如 18.13.2 | cl /GL + link /LTCG，/arch:AVX2 |
 | clang-cl | clang_cl_version 和 msvc_version | [LLVM](https://github.com/llvm/llvm-project/releases) 版本，如 23.1.7，配合上面的 VS | MSVC STL、lld-link、ThinLTO、x86-64-v3 |
 | mingw-gcc | mingw_gcc_version | [MinGW Builds](https://github.com/niXman/mingw-builds-binaries/releases) 完整标签，如 16.2.0-rt_v14-rev1 | UCRT、POSIX、SEH、libstdc++、GCC LTO、x86-64-v3 |
 | llvm-mingw | llvm_mingw_version | [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases) 日期标签，如 20261215 | UCRT、libc++、LLD、ThinLTO、x86-64-v3 |
@@ -30,6 +30,8 @@ MSVC 的 AVX2 选项与 x86-64-v3 定义有差异。下游使用 LTO 时应匹�
 每次运行先生成 plan.json。Release 含下载链接、实际编译器和链接器信息、manifest.json、toolchains.lock.json 及 SHA256SUMS。需要复用时，将锁文件提交为 toolchains/locks/my-build.json，在 lock 填 my-build.json，版本输入保持 latest。锁文件复用工具链发行包，仍需上游可下载。Windows SDK、CMake、Ninja、Runner 镜像等环境可能变化，详见构建元数据。上游未提供 SHA256 时首次下载会记录实际摘要，复用锁文件时强制校验。
 
 ## Qt
+
+Windows 使用 Qt 官方完整 ZIP 源码包，校验 SHA256 后由 7-Zip 解压，跳过 qtwebengine 和 qtquick3d。解压期间每 30 秒报告耗时和磁盘空间变化。MSVC 和 clang-cl 只支持 VS 2026 Stable，旧版 VS 锁文件需重新生成。
 
 base 构建 qtbase。essentials 在此基础上加入 qtshadertools、qtdeclarative、qtsvg、qtimageformats、qttools、qttranslations。完整列表见 [模块配置](packages/qt/package.toml)。Qt PDF 和 WebEngine 暂不包含。
 

@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
-    runs-on: windows-2022
+    runs-on: windows-2025-vs2026
     env:
       TARGET: ${{ matrix.target }}
       PYTHONUTF8: '1'

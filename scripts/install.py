@@ -19,6 +19,18 @@ def download(spec, path):
     spec["sha256"] = digest
 
 
+def linker_version(link):
+    # Microsoft LINK prints a valid version banner but can return 1100 for /?.
+    result = subprocess.run([link, "/?"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, errors="replace")
+    if result.returncode not in (0, 1100):
+        result.check_returncode()
+    banner = result.stdout.strip().partition("\n")[0]
+    if not re.search(r"\b\d+\.\d+\.\d+(?:\.\d+)?\b", banner):
+        raise ValueError(f"Missing linker version from {link}: {banner}")
+    return banner
+
+
 def install_vs(spec):
     where = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
 
@@ -35,7 +47,7 @@ def install_vs(spec):
         result = subprocess.run([exe, "--quiet", "--wait", "--norestart", "--installPath", TC / "vs",
                                  "--add", "Microsoft.VisualStudio.Workload.VCTools",
                                  "--add", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-                                 "--add", "Microsoft.VisualStudio.Component.Windows11SDK.22621"])
+                                 "--add", "Microsoft.VisualStudio.Component.Windows11SDK.26100"])
         if result.returncode not in (0, 3010):
             result.check_returncode()
         root = locate()
@@ -48,10 +60,13 @@ def install_vs(spec):
         key, _, val = line.partition("=")
         if key.upper().startswith(("VC", "VS", "WINDOWS", "UCRT", "UNIVERSALCRT", "LIB", "INCLUDE", "PATH", "FRAMEWORK")):
             os.environ[key] = val
-    if not Path(shutil.which("cl")).is_relative_to(root):
-        raise ValueError("Unexpected cl.exe")
+    tools = Path(os.environ["VCToolsInstallDir"]) / "bin/Hostx64/x64"
+    for name in ("cl.exe", "link.exe"):
+        found = shutil.which(name)
+        if not tools.is_relative_to(root) or not found or Path(found) != tools / name:
+            raise ValueError(f"Expected {tools / name}, found {found}")
     return dict(msvc=os.environ["VCToolsVersion"], sdk=os.environ["WindowsSDKVersion"].strip("\\"),
-                cl=capture("cl").splitlines()[0], link=capture("link", "/?").splitlines()[0])
+                cl=capture(tools / "cl.exe").splitlines()[0], link=linker_version(tools / "link.exe"))
 
 
 def install_archive(name, spec):

@@ -60,7 +60,7 @@ runs:
             Platform: "x64"
             ConfigurationType: "StaticLibrary"
             WindowsTargetPlatformVersion: $env.UCRTVersion
-            PlatformToolset: "v143"
+            PlatformToolset: "v145"
             SpectreMitigation: "false"
             OutDir: $env.BuildDir
         }

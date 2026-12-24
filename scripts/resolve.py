@@ -13,11 +13,19 @@ def visual_studio(html, version):
     for row in html.split("</tr>"):
         cells = re.findall(r"<td>([^<]+)</td>", row)
         url = re.search(r'https://download\.visualstudio\.microsoft\.com/download/pr/[\w-]+/([a-f0-9]{64})/vs_BuildTools\.exe', row, re.I)
-        if not url or len(cells) < 4:
+        if not url or len(cells) < 4 or cells[0] != "Stable":
             continue
-        if (version == "latest" and cells[0] == "Current") or version == cells[1]:
-            return dict(version=cells[1], build=cells[-1], url=url[0], sha256=url[1].lower())
-    raise ValueError(f"VS 2022 fixed Build Tools installer unavailable: {version}")
+        if version not in ("latest", cells[1]) or not re.fullmatch(r"18\.\d+\.\d+", cells[1]):
+            continue
+        # VS 2026 lists only the build suffix, vswhere uses major.minor.build.revision.
+        prefix = cells[1].rsplit(".", 1)[0]
+        build = cells[-1]
+        if re.fullmatch(r"\d+\.\d+", build):
+            build = f"{prefix}.{build}"
+        if not re.fullmatch(re.escape(prefix) + r"\.\d+\.\d+", build):
+            raise ValueError(f"Unexpected VS 2026 build number: {build}")
+        return dict(version=cells[1], build=build, url=url[0], sha256=url[1].lower())
+    raise ValueError(f"VS 2026 Stable Build Tools installer unavailable: {version}")
 
 
 def asset_for(name, releases, requested):
@@ -49,7 +57,7 @@ def source(package, version, cfg):
     if package == "qt":
         if not re.fullmatch(r"6\.\d+\.\d+", version) or int(version.split(".")[1]) < 5:
             raise ValueError("The QML smoke test requires Qt 6.5 or newer")
-        url = f"https://download.qt.io/archive/qt/{version.rsplit('.', 1)[0]}/{version}/single/qt-everywhere-src-{version}.tar.xz"
+        url = f"https://download.qt.io/archive/qt/{version.rsplit('.', 1)[0]}/{version}/single/qt-everywhere-src-{version}.zip"
         checksum = capture("curl", "-fsSL", "--retry", "3", url + ".sha256").split()[0]
         if not re.fullmatch("[0-9a-f]{64}", checksum):
             raise ValueError("Invalid Qt checksum")

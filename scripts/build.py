@@ -2,6 +2,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import time
 import zipfile
 from pathlib import Path
 
@@ -38,15 +40,40 @@ def cmake_flags(target, lto):
     return flags
 
 
+def extract_qt(archive, src):
+    # Keep the short source prefix and the same exclusions as the tar.xz build.
+    started = time.monotonic()
+    staging = archive.parent
+    free = shutil.disk_usage(staging).free
+    print(f"Extracting {archive} to {src} with 7-Zip", flush=True)
+    args = ["7z", "x", "-y", "-xr!qtwebengine", "-xr!qtquick3d", archive, f"-o{staging}"]
+    with subprocess.Popen(args) as process:
+        while True:
+            try:
+                code = process.wait(timeout=30)
+                break
+            except subprocess.TimeoutExpired:
+                elapsed = time.monotonic() - started
+                remaining = shutil.disk_usage(staging).free
+                print(f"Extracting Qt: {elapsed:.0f}s, disk usage change {(free-remaining)/2**20:.0f} MiB, "
+                      f"{remaining/2**30:.1f} GiB free", flush=True)
+        if code:
+            raise subprocess.CalledProcessError(code, args)
+    root = staging / archive.stem
+    if not (root / "configure.bat").is_file() or not (root / "qtbase/CMakeLists.txt").is_file():
+        raise ValueError(f"Unexpected Qt ZIP layout in {root}")
+    root.rename(src)
+    print(f"Qt extracted in {time.monotonic() - started:.1f}s", flush=True)
+
+
 def qt(plan, target, installed):
     src, build, sdk, test = map(Path, ["C:/src", "C:/b", "C:/sdk", "C:/verify"])
-    for folder in (src, build, sdk, test):
+    for folder in (build, sdk, test):
         folder.mkdir()
-    tar = Path("C:/tc/qt.tar.xz")
-    download(plan["source"], tar)
-    run("tar", "-xf", tar, "--strip-components=1", "--exclude=*/qtwebengine",
-        "--exclude=*/qtquick3d", "-C", src)
-    tar.unlink()
+    archive = Path("C:/tc") / plan["source"]["url"].split("/")[-1]
+    download(plan["source"], archive)
+    extract_qt(archive, src)
+    archive.unlink()
     flags = cmake_flags(target, plan["lto"])
     args = ["-release", "-static", "-prefix", sdk.as_posix(), "-nomake", "examples",
             "-nomake", "tests", "-submodules", ",".join(plan["modules"]),
