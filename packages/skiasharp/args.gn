@@ -3,7 +3,7 @@
 #
 # NOTE: skipping the wasm/emsdk toolchain is NOT a GN argument. It is handled by
 # the GIT_SYNC_DEPS_SKIP_EMSDK environment variable, set in
-# .github/actions/build/action.yml.
+# .github/actions/skia-build/action.yml.
 #
 # Unknown arguments only produce a GN warning ("Build argument has no effect"),
 # so the same file can be shared by the 2.x / 3.x / 4.x workflows.
@@ -40,7 +40,7 @@ skia_use_xps = false
 skia_use_partition_alloc = false
 
 clang_win =
-    "C:/Program Files/LLVM"
+    "C:/tc/llvm"
 
 extra_cflags = [
   "/MT",

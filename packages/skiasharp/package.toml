@@ -1,0 +1,2 @@
+targets = ["clang-cl"]
+upstream = "https://github.com/mono/SkiaSharp.git"

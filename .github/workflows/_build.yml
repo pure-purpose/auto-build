@@ -1,0 +1,83 @@
+name: Build package
+on:
+  workflow_call:
+    inputs:
+      package: {type: string, required: true}
+      options: {type: string, required: true}
+      publish: {type: boolean, required: true}
+    secrets:
+      NUGET_KEY: {required: false}
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          PACKAGE: ${{ inputs.package }}
+          OPTIONS: ${{ inputs.options }}
+          SCHEDULE: ${{ github.event_name == 'schedule' }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/resolve.py
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.build == 'true'
+        with:
+          name: plan
+          path: plan.json
+          overwrite: true
+
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    runs-on: windows-2022
+    env:
+      TARGET: ${{ matrix.target }}
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/install.py
+      - if: inputs.package == 'skiasharp'
+        uses: ./.github/actions/skia-setup
+      - if: inputs.package == 'skiasharp'
+        uses: ./.github/actions/skia-build
+      - name: Build and verify SDK or validate SkiaSharp packages
+        run: python scripts/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-${{ matrix.target }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: build
+    if: inputs.publish
+    uses: ./.github/workflows/release.yml
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+    secrets:
+      NUGET_KEY: ${{ secrets.NUGET_KEY }}

@@ -1,0 +1,49 @@
+name: Release artifacts
+on:
+  workflow_call:
+    secrets:
+      NUGET_KEY: {required: false}
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful build run ID on the default branch
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-${{ github.repository }}
+      cancel-in-progress: false
+    env:
+      SOURCE_RUN: ${{ inputs.run_id || github.run_id }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Check workflow and collect verified files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py prepare
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'release/*'
+      - name: Push stable SkiaSharp before making the release public
+        env:
+          NUGET_KEY: ${{ secrets.NUGET_KEY }}
+        run: |
+          if [[ -n "$NUGET_KEY" && -f stable-skia ]]; then
+            dotnet nuget push release/*.nupkg --skip-duplicate --api-key "$NUGET_KEY" --source https://api.nuget.org/v3/index.json
+          fi
+      - name: Publish verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py publish

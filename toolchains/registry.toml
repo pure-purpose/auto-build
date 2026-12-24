@@ -1,0 +1,14 @@
+[msvc]
+history = "https://learn.microsoft.com/en-us/visualstudio/releases/2022/release-history"
+
+[clang-cl]
+repo = "llvm/llvm-project"
+pattern = 'LLVM-[\d.]+-win64\.(exe|msi)'
+
+[mingw-gcc]
+repo = "niXman/mingw-builds-binaries"
+pattern = 'x86_64-[\d.]+-release-posix-seh-ucrt-.*\.7z'
+
+[llvm-mingw]
+repo = "mstorsjo/llvm-mingw"
+pattern = 'llvm-mingw-\d+-ucrt-x86_64\.zip'

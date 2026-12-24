@@ -1,0 +1,26 @@
+name: Build SkiaSharp
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      version: {description: Upstream version (empty for latest stable), type: string}
+      msvc_version: {description: VS 2022 release, type: string, default: latest}
+      clang_cl_version: {description: LLVM version, type: string, default: latest}
+      lock: {description: Optional JSON filename in toolchains/locks, type: string}
+      publish: {type: boolean, default: false}
+
+jobs:
+  build:
+    uses: ./.github/workflows/_build.yml
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+    with:
+      package: skiasharp
+      options: ${{ github.event_name == 'schedule' && '{}' || toJSON(inputs) }}
+      publish: ${{ github.event_name == 'schedule' || inputs.publish }}
+    secrets:
+      NUGET_KEY: ${{ secrets.NUGET_KEY }}

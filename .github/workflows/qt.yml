@@ -1,0 +1,31 @@
+name: Build Qt
+on:
+  workflow_dispatch:
+    inputs:
+      version: {description: Qt 6.x.y (6.5 or newer), required: true, type: string}
+      toolchain:
+        type: choice
+        options: [all, msvc, clang-cl, mingw-gcc, llvm-mingw]
+      msvc_version: {description: VS 2022 release (also for clang-cl), type: string, default: latest}
+      clang_cl_version: {description: LLVM version, type: string, default: latest}
+      mingw_gcc_version: {description: MinGW GCC release tag, type: string, default: latest}
+      llvm_mingw_version: {description: LLVM-MinGW release tag, type: string, default: latest}
+      lock: {description: Optional JSON filename in toolchains/locks, type: string}
+      profile:
+        type: choice
+        options: [essentials, base]
+      lto: {type: boolean, default: true}
+      publish: {type: boolean, default: false}
+
+jobs:
+  build:
+    uses: ./.github/workflows/_build.yml
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+    with:
+      package: qt
+      options: ${{ toJSON(inputs) }}
+      publish: ${{ inputs.publish }}

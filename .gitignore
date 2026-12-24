@@ -1,4 +1,8 @@
 out
-nuget/bin
-nuget/obj
+**/nuget/bin
+**/nuget/obj
+__pycache__/
+/dist/
+/skiasharp/
+/depot_tools/
 SkiaSharp.Static.sln

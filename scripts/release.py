@@ -1,0 +1,114 @@
+"""Validate the original plan and every asset before granting release visibility."""
+import json
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+from common import capture, run, save, sha
+
+OUT = Path("release")
+
+
+def validate_run(meta, branch, current):
+    workflows = {f".github/workflows/{p}.yml": p for p in ("qt", "skiasharp")}
+    if (meta["head_branch"] != branch or meta["event"] not in ("schedule", "workflow_dispatch")
+            or meta["head_repository"]["full_name"] != os.environ["GITHUB_REPOSITORY"]
+            or (not current and meta["conclusion"] != "success")):
+        raise ValueError("Expected a trusted default-branch build")
+    return workflows[meta["path"]]
+
+
+def collect(plan, folder):
+    tools, reports = {}, []
+    for target in plan["targets"]:
+        directory = folder / f"sdk-{target}"
+        report = json.loads((directory / f"{target}.json").read_text())
+        for key in plan.keys() - {"tools"}:
+            if report[key] != plan[key]:
+                raise ValueError(f"Plan mismatch: {target} {key}")
+        if report["target"] != target or not report["assets"]:
+            raise ValueError(target)
+        for name, spec in report["tools"].items():
+            expected = plan["tools"][name]
+            if any(expected[k] and expected[k] != spec[k] for k in expected):
+                raise ValueError(name)
+            if tools.setdefault(name, spec) != spec:
+                raise ValueError("Conflicting tooling")
+        for file, digest in report["assets"].items():
+            if not re.fullmatch(r"[\w.+-]+\.(7z(\.\d+)?|nupkg)", file):
+                raise ValueError(file)
+            path = directory / file
+            if sha(path) != digest or (OUT / file).exists():
+                raise ValueError(f"Conflicting or corrupt asset: {file}")
+            shutil.move(path, OUT / file)
+        reports.append(report)
+    if tools.keys() != plan["tools"].keys():
+        raise ValueError("Incomplete toolchain set")
+    save(OUT / "toolchains.lock.json", {"tools": tools})
+    save(OUT / "manifest.json", reports)
+    sums = "".join(f"{sha(f)}  {f.name}\n" for f in sorted(OUT.iterdir()))
+    (OUT / "SHA256SUMS").write_text(sums)
+    return reports, tools
+
+
+def prepare():
+    env = os.environ
+    source = env["SOURCE_RUN"]
+    branch = env["DEFAULT_BRANCH"]
+    if not source.isdecimal() or env["GITHUB_REF"] != f"refs/heads/{branch}":
+        raise ValueError("Release only from the default branch")
+    meta = json.loads(capture("gh", "api", "repos/{owner}/{repo}/actions/runs/" + source))
+    package = validate_run(meta, branch, source == env["GITHUB_RUN_ID"])
+    folder = Path("incoming")
+    run("gh", "run", "download", source, "--dir", folder)
+    plan = json.loads((folder / "plan/plan.json").read_text())
+    if (plan["commit"], plan["package"], plan["run"]) != (meta["head_sha"], package, source):
+        raise ValueError("Unexpected source")
+    OUT.mkdir()
+    reports, tools = collect(plan, folder)
+    lines = [f"Windows x64 · [Build {source}]({meta['html_url']}) · {plan['commit']}", ""]
+    if package == "qt":
+        lines += ["Static Qt · " + plan["profile"], ", ".join(plan["modules"]), ""]
+        if plan["lto"]:
+            lines += ["**LTO enabled.** Use the matching distribution below. MSVC /GL requires "
+                      "exactly matching build tools, including minor updates. Use lld-link for clang-cl.", ""]
+    for r in reports:
+        lines += ["### " + r["target"]]
+        for key, value in r["installed"].items():
+            lines.append(f"- {key}: {value}")
+        if "flags" in r:
+            lines += ["", " ".join(f"\x60{flag}\x60" for flag in r["flags"])]
+    lines += ["", "### Toolchain downloads"]
+    for name, spec in tools.items():
+        lines.append(f"- [{name} {spec['version']}]({spec['url']})")
+    Path("notes.md").write_text("\n".join(lines))
+    if package == "skiasharp" and "-" not in plan["version"]:
+        Path("stable-skia").touch()
+    save("verified.json", plan)
+
+
+def publish():
+    plan = json.loads(Path("verified.json").read_text())
+    base = f"{plan['package']}/v{plan['version']}"
+    releases = json.loads(capture("gh", "api", "--paginate", "--slurp",
+                                  "repos/{owner}/{repo}/releases?per_page=100"))
+    existing = {r["tag_name"]: r for page in releases for r in page}
+    tag = base
+    if plan["package"] == "qt":
+        revisions = [int(t.split("-r")[-1]) for t in existing if re.fullmatch(re.escape(base) + r"-r\d+", t)]
+        tag += f"-r{max(revisions, default=0) + 1}"
+    if tag in existing and not existing[tag]["draft"]:
+        raise ValueError(f"Already released: {tag}")
+    if tag not in existing:
+        run("gh", "release", "create", tag, "--draft", "--target", plan["commit"],
+            "--title", tag, "--notes-file", "notes.md", *(["--prerelease"] if "-" in plan["version"] else []))
+    elif existing[tag]["target_commitish"] != plan["commit"]:
+        raise ValueError("Conflicting draft")
+    run("gh", "release", "upload", tag, *sorted(OUT.iterdir()), "--clobber")
+    run("gh", "release", "edit", tag, "--draft=false", "--notes-file", "notes.md")
+
+
+if __name__ == "__main__":
+    {"prepare": prepare, "publish": publish}[sys.argv[1]]()

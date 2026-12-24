@@ -5,7 +5,7 @@ inputs:
   args-file:
     description: "GN args file to use"
     required: false
-    default: "args.gn"
+    default: "packages/skiasharp/args.gn"
 
 runs:
   using: "composite"
@@ -22,18 +22,10 @@ runs:
         cd skiasharp
         git init
         git remote add origin https://github.com/mono/SkiaSharp.git
-        # SkiaSharpRef is resolved by the workflow (released tag, else branch).
+        # Fetch the commit resolved from the upstream tag in the plan.
         git fetch --depth 1 origin $env.SkiaSharpRef
         git checkout --recurse-submodules -q FETCH_HEAD
         git submodule update --init --depth 1
-
-    - name: Restore source cache
-      uses: actions/cache/restore@v5
-      id: restore-src-cache
-      with:
-        path: |
-          skiasharp/externals/skia/third_party
-        key: ${{ runner.os }}-src-cache-${{ env.SkiaSharpVersion }}
 
     - name: Prepare build skia
       shell: nu {0}
@@ -45,15 +37,6 @@ runs:
         $env.GIT_SYNC_DEPS_SKIP_EMSDK = "1"
         uv run --python 3.12 -- python tools/git-sync-deps
         gn gen $env.BuildDir
-
-    - name: Save src cache immediately
-      id: save-src-cache
-      if: always() && steps.restore-src-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v4
-      with:
-        key: ${{ steps.restore-src-cache.outputs.cache-primary-key }}
-        path: |
-          skiasharp/externals/skia/third_party
 
     - name: Build skia
       shell: nu {0}
@@ -104,4 +87,4 @@ runs:
     # (major.skia.minor[.patch]); the distinct PackageId avoids clashing with it.
     - name: dotnet pack
       shell: nu {0}
-      run: dotnet pack nuget/SkiaSharp.Static.csproj -p $"version=($env.SkiaSharpVersion)" -o $"($env.GITHUB_WORKSPACE)"
+      run: dotnet pack packages/skiasharp/nuget/SkiaSharp.Static.csproj -p $"version=($env.SkiaSharpVersion)" -o $"($env.GITHUB_WORKSPACE)"

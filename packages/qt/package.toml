@@ -1,0 +1,4 @@
+targets = ["msvc", "clang-cl", "mingw-gcc", "llvm-mingw"]
+[profiles]
+base = ["qtbase"]
+essentials = ["qtbase", "qtshadertools", "qtdeclarative", "qtsvg", "qtimageformats", "qttools", "qttranslations"]

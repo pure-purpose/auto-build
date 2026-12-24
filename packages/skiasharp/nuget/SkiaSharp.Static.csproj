@@ -1,8 +1,9 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <TargetFramework>net8.0-windows7.0</TargetFramework>
         <IncludeBuildOutput>false</IncludeBuildOutput>
-        <BuildDir>$(MSBuildThisFileDirectory)../out/windows/x64</BuildDir>
+        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+        <BuildDir>$(MSBuildThisFileDirectory)../../../out/windows/x64</BuildDir>
     </PropertyGroup>
 
     <PropertyGroup>
@@ -11,8 +12,8 @@
         <Authors>2ndLAB</Authors>
         <Description>SkiaSharp static library for Avalonia</Description>
         <PackageLicenseExpression>Unlicense</PackageLicenseExpression>
-        <PackageProjectUrl>https://github.com/2ndlab/SkiaSharp.Static</PackageProjectUrl>
-        <RepositoryUrl>https://github.com/2ndlab/SkiaSharp.Static</RepositoryUrl>
+        <PackageProjectUrl>$(GITHUB_SERVER_URL)/$(GITHUB_REPOSITORY)</PackageProjectUrl>
+        <RepositoryUrl>$(GITHUB_SERVER_URL)/$(GITHUB_REPOSITORY)</RepositoryUrl>
         <RepositoryType>git</RepositoryType>
     </PropertyGroup>
 
