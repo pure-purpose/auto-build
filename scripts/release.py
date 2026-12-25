@@ -46,6 +46,10 @@ def collect(plan, folder):
         reports.append(report)
     if tools.keys() != plan["tools"].keys():
         raise ValueError("Incomplete toolchain set")
+    if plan.get("package") == "qt" and "runtime" in plan:
+        host = reports[0].get("host")
+        if not host or host["version"] != plan["version"] or any(r.get("host") != host for r in reports):
+            raise ValueError("Inconsistent Qt host tool archives")
     save(OUT / "toolchains.lock.json", {"tools": tools})
     save(OUT / "manifest.json", reports)
     sums = "".join(f"{sha(f)}  {f.name}\n" for f in sorted(OUT.iterdir()))
@@ -62,7 +66,7 @@ def prepare():
     meta = json.loads(capture("gh", "api", "repos/{owner}/{repo}/actions/runs/" + source))
     package = validate_run(meta, branch, source == env["GITHUB_RUN_ID"])
     folder = Path("incoming")
-    run("gh", "run", "download", source, "--dir", folder)
+    run("gh", "run", "download", source, "--dir", folder, "--pattern", "plan", "--pattern", "sdk-*")
     plan = json.loads((folder / "plan/plan.json").read_text())
     if (plan["commit"], plan["package"], plan["run"]) != (meta["head_sha"], package, source):
         raise ValueError("Unexpected source")
@@ -71,6 +75,12 @@ def prepare():
     lines = [f"Windows x64 · [Build {source}]({meta['html_url']}) · {plan['commit']}", ""]
     if package == "qt":
         lines += ["Static Qt · " + plan["profile"], ", ".join(plan["modules"]), ""]
+        if "host" in reports[0]:
+            host = reports[0]["host"]
+            lines += [f"Target runtime: {plan['runtime']}. Build tools are external.",
+                      f"Install Qt {host['version']} ({host['arch']}) and pass its root as QT_HOST_PATH.",
+                      "Host components: " + ", ".join(sorted(host["packages"])),
+                      "Set QT_FORCE_FIND_TOOLS=ON and CMAKE_PREFIX_PATH to the extracted static SDK only.", ""]
         if plan["lto"]:
             lines += ["**LTO enabled.** Use the matching distribution below. MSVC /GL requires "
                       "exactly matching build tools, including minor updates. Use lld-link for clang-cl.", ""]
@@ -80,6 +90,8 @@ def prepare():
             lines.append(f"- {key}: {value}")
         if "flags" in r:
             lines += ["", " ".join(f"\x60{flag}\x60" for flag in r["flags"])]
+        if r.get("verification", {}).get("gcc_comdat_workaround"):
+            lines += ["", "The GCC smoke link required `-Wl,--allow-multiple-definition` for QComObject COMDAT duplicates."]
     lines += ["", "### Toolchain downloads"]
     for name, spec in tools.items():
         lines.append(f"- [{name} {spec['version']}]({spec['url']})")

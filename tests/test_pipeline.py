@@ -12,46 +12,86 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build
 import install
 import qt_source
+import qt_host
 import release
 import resolve
 from common import save, sha
 
 
 class PipelineTests(unittest.TestCase):
-    def test_gcc_guard_scope(self):
-        names = ["vmovapd", "vmovaps", "vmovdqa", "vmovdqa32", "vmovdqa64"]
-        source = "asm(\n" + "".join(f'".macro {name} args:vararg\\n.endm\\n"\n' for name in names) + ");"
-        with tempfile.TemporaryDirectory() as t:
-            header = Path(t) / "qtbase/src/corelib/global/qsimd_p.h"
-            header.parent.mkdir(parents=True)
-            header.write_text(source)
-            for target, lto in (("mingw-gcc", False), ("llvm-mingw", True), ("msvc", True)):
-                self.assertEqual(qt_source.prepare_sources(Path(t), ["qtbase"], target, lto), [])
-            changes = qt_source.prepare_sources(Path(t), ["qtbase"], "mingw-gcc", True)
-            self.assertEqual(changes[0]["sha256"], sha(header))
-            result = header.read_text()
-            self.assertIn(".ifndef qt_win_avx_defined", result)
-            self.assertEqual(result.count(".endm"), 5)
-            self.assertEqual(qt_source.guard_gcc_avx(result), result)
-        with self.assertRaises(ValueError):
-            qt_source.guard_gcc_avx(source.replace("vmovaps", "different"))
+    def test_gcc_retry_scope(self):
+        line = "ld: multiple definition of QComObject<T>::AddRef()"
+        self.assertTrue(build.known_gcc_duplicates(line))
+        self.assertFalse(build.known_gcc_duplicates(line + "\nld: multiple definition of main"))
+        self.assertFalse(build.known_gcc_duplicates("undefined reference to Foo"))
 
-    def test_tool_selection(self):
-        cmake = "add_subdirectory(lib)\n  add_subdirectory(designer)\nadd_subdirectory(components)"
-        trimmed = qt_source.skip_directories(cmake, {"designer"})
-        self.assertEqual([l for l in trimmed.splitlines() if not l.startswith("#")],
-                         ["add_subdirectory(lib)", "add_subdirectory(components)"])
+    def test_host_release_mismatch(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            plan = dict(package="qt", version="6.12.1", runtime="static",
+                        targets=["msvc", "clang-cl"], tools={})
+            for target in plan["targets"]:
+                sdk = folder / f"sdk-{target}"
+                sdk.mkdir()
+                asset = sdk / f"{target}.7z"
+                asset.write_bytes(b"sdk")
+                report = dict(**plan, target=target, assets={asset.name: sha(asset)},
+                              host=dict(version=plan["version"], sha256=target))
+                save(sdk / f"{target}.json", report)
+            with patch.object(release, "OUT", folder), self.assertRaisesRegex(ValueError, "host tool"):
+                release.collect(plan, folder)
+
+    def test_patch_scope(self):
+        plan = dict(version="6.12.1", modules=["qtbase"], lto=True)
+
+        def selected(target):
+            return {p.name[:4] for p in qt_source.select(plan, target)}
+
+        common = {"0005", "0007"}
+        self.assertEqual(selected("msvc"), common)
+        self.assertEqual(selected("mingw-gcc"), common | {"0003"})
+        plan["modules"].append("qtshadertools")
+        self.assertEqual(selected("msvc"), common | {"0002"})
+        self.assertEqual(selected("clang-cl"), common)
+        plan["lto"] = False
+        self.assertEqual(selected("mingw-gcc"), common)
+        self.assertEqual(selected("msvc"), common)
+
+    def test_host_index(self):
+        xml = """<Updates>
+          <PackageUpdate><Name>qt.qt6.6121.win64_msvc2022_64</Name>
+          <Version>6.12.1-0-123</Version>
+          <DownloadableArchives>qtbase-win.7z, qttools-win.7z</DownloadableArchives></PackageUpdate>
+          <PackageUpdate><Name>qt.qt6.6121.addons.qtshadertools.win64_msvc2022_64</Name>
+          <Version>6.12.1-0-456</Version>
+          <DownloadableArchives>qtshadertools-win.7z</DownloadableArchives></PackageUpdate>
+        </Updates>"""
         with tempfile.TemporaryDirectory() as t:
-            sdk = Path(t)
-            (sdk / "bin").mkdir()
-            for app in ("moc", "rcc", "uic"):
-                (sdk / "bin" / (app + ".exe")).touch()
-            qt_source.verify_tools(sdk, ["qtbase"])
-            with self.assertRaisesRegex(ValueError, "qmlcachegen"):
-                qt_source.verify_tools(sdk, ["qtbase", "qtdeclarative"])
-            (sdk / "bin/assistant.exe").touch()
-            with self.assertRaisesRegex(ValueError, "assistant"):
-                qt_source.verify_tools(sdk, ["qtbase"])
+            path = Path(t) / "index.xml"
+            path.write_text(xml)
+            args = (path, "6.12.1", "win64_msvc2022_64")
+            result = qt_host.archives(*args, ["qtbase", "qtshadertools"])
+            self.assertEqual(set(result), {"qtbase", "qtshadertools"})
+            self.assertTrue(result["qtbase"].endswith("/6.12.1-0-123qtbase-win.7z"))
+            with self.assertRaises(ValueError):
+                qt_host.archives(*args, ["qtdeclarative"])
+            (Path(t) / "share").mkdir()
+            save(Path(t) / "share/host.json", {"version": "6.12.1", "sha256": "0"*64})
+            (Path(t) / "share/host.7z").write_bytes(b"bad")
+            with self.assertRaisesRegex(ValueError, "Unexpected host"):
+                qt_host.restore(Path(t), dict(version="6.12.1"))
+
+    def test_consumer_origins(self):
+        with tempfile.TemporaryDirectory() as t:
+            work = Path(t)
+            for name in ["app", "host", "verify"]:
+                (work / name).mkdir()
+            path = work / "app/origins.txt"
+            path.write_text(f"verify={work / 'verify'}\nhost={work / 'host'}")
+            build.check_origins(work)
+            path.write_text(f"verify={work / 'host'}")
+            with self.assertRaises(ValueError):
+                build.check_origins(work)
 
     def test_release_with_windows_binary(self):
         def llvm(version, assets, preview=False):
@@ -115,6 +155,10 @@ class PipelineTests(unittest.TestCase):
         provider.assert_any_call("msvc", "18.13.2")
         self.assertIn("qtdeclarative", plan["modules"])
         self.assertTrue(plan["lto"])
+        self.assertEqual(plan["runtime"], "static")
+        self.assertEqual(resolve.plan("qt", {"runtime": "dynamic"})["runtime"], "dynamic")
+        with self.assertRaises(ValueError):
+            resolve.plan("qt", {"runtime": "bad"})
         one = resolve.plan("qt", {"toolchain": "clang-cl", "lto": False})
         self.assertEqual(set(one["tools"]), {"msvc", "clang-cl"})
         self.assertFalse(one["lto"])
@@ -125,12 +169,20 @@ class PipelineTests(unittest.TestCase):
     def test_skip_scheduled_release(self, cmd):
         self.assertIsNone(resolve.plan("skiasharp", {}))
 
-    def test_optimizations(self):
-        for t, opt in [("clang-cl", "-flto=thin"), ("msvc", "/GL"),
-                       ("mingw-gcc", "-flto"), ("llvm-mingw", "-flto=thin")]:
-            self.assertIn(opt, " ".join(build.cmake_flags(t, True)))
-            self.assertNotIn(opt, " ".join(build.cmake_flags(t, False)))
-        self.assertIn("-fuse-ld=lld", " ".join(build.cmake_flags("llvm-mingw", True)))
+    def test_presets(self):
+        folder = Path(__file__).resolve().parents[1] / "packages/qt"
+        presets = json.loads((folder / "CMakePresets.json").read_text())["configurePresets"]
+        plan = dict(version="6.12.1", profile="base", modules=["qtbase"], runtime="static", lto=True)
+        for target in ("msvc", "clang-cl", "mingw-gcc", "llvm-mingw"):
+            for prefix in ("qt-", "test-"):
+                self.assertIn(prefix + target, [item["name"] for item in presets])
+            env = build.preset_env(folder, plan, target)
+            self.assertEqual(env["AB_LTO"], "ON")
+            self.assertEqual(env["AB_CRT_SUFFIX"], "")
+            env = build.preset_env(folder, dict(plan, runtime="dynamic", lto=False), target)
+            self.assertEqual(env["AB_LTO"], "OFF")
+            self.assertEqual(env["AB_CRT_SUFFIX"], "DLL")
+            self.assertEqual(env["AB_MINGW_RUNTIME"], "")
 
     @patch.dict(os.environ, GITHUB_REPOSITORY="owner/repo")
     def test_workflow_origin(self):

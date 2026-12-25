@@ -1,0 +1,74 @@
+{
+  "version": 8,
+  "include": ["../../cmake/presets/windows.json"],
+  "configurePresets": [
+    {
+      "name": "host",
+      "hidden": true,
+      "cacheVariables": {
+        "QT_HOST_PATH": "$env{QT_HOST_PATH}",
+        "QT_HOST_PATH_CMAKE_DIR": "$env{QT_HOST_PATH}/lib/cmake",
+        "QT_FORCE_FIND_TOOLS": true
+      }
+    },
+    {
+      "name": "static-sdk",
+      "hidden": true,
+      "inherits": "host",
+      "binaryDir": "$env{AB_ROOT}/b",
+      "installDir": "$env{AB_ROOT}/sdk",
+      "cacheVariables": {
+        "BUILD_SHARED_LIBS": false,
+        "QT_BUILD_SUBMODULES": "$env{QT_BUILD_SUBMODULES}",
+        "QT_BUILD_EXAMPLES": false,
+        "QT_BUILD_TESTS": false,
+        "QT_BUILD_BENCHMARKS": false,
+        "QT_BUILD_TOOLS_BY_DEFAULT": false,
+        "QT_FORCE_BUILD_TOOLS": false,
+        "QT_EXCLUDE_ALL_APPS_FROM_DEFAULT_TARGET": true,
+        "FEATURE_static_runtime": { "type": "BOOL", "value": "$env{AB_STATIC_CRT}" },
+        "FEATURE_ltcg": { "type": "BOOL", "value": "$env{AB_LTO}" },
+        "FEATURE_optimize_full": true,
+        "FEATURE_optimize_size": false,
+        "FEATURE_gc_binaries": true,
+        "FEATURE_force_bundled_libs": true,
+        "FEATURE_pkg_config": false,
+        "FEATURE_openssl": false,
+        "FEATURE_schannel": true,
+        "FEATURE_sql_psql": false,
+        "FEATURE_sql_mysql": false,
+        "FEATURE_sql_oci": false,
+        "FEATURE_sql_db2": false,
+        "FEATURE_sql_ibase": false,
+        "FEATURE_sql_sqlite": true,
+        "FEATURE_system_sqlite": false,
+        "FEATURE_windeployqt": false,
+        "FEATURE_clang": false,
+        "FEATURE_qdoc": false,
+        "CMAKE_DISABLE_FIND_PACKAGE_WrapLibClang": true,
+        "CMAKE_DISABLE_FIND_PACKAGE_PostgreSQL": true,
+        "CMAKE_DISABLE_FIND_PACKAGE_OpenSSL": true
+      }
+    },
+    {
+      "name": "consumer",
+      "hidden": true,
+      "inherits": "host",
+      "binaryDir": "$env{AB_ROOT}/app",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "$env{AB_ROOT}/verify",
+        "CMAKE_FIND_USE_PACKAGE_REGISTRY": false,
+        "PROFILE": "$env{AB_PROFILE}",
+        "SDK_VERSION": "$env{AB_VERSION}"
+      }
+    },
+    { "name": "qt-msvc", "inherits": ["static-sdk", "msvc"] },
+    { "name": "qt-clang-cl", "inherits": ["static-sdk", "clang-cl"] },
+    { "name": "qt-mingw-gcc", "inherits": ["static-sdk", "mingw-gcc"] },
+    { "name": "qt-llvm-mingw", "inherits": ["static-sdk", "llvm-mingw"] },
+    { "name": "test-msvc", "inherits": ["consumer", "msvc"] },
+    { "name": "test-clang-cl", "inherits": ["consumer", "clang-cl"] },
+    { "name": "test-mingw-gcc", "inherits": ["consumer", "mingw-gcc"] },
+    { "name": "test-llvm-mingw", "inherits": ["consumer", "llvm-mingw"] }
+  ]
+}

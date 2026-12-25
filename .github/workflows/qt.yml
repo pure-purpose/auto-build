@@ -14,6 +14,10 @@ on:
       profile:
         type: choice
         options: [essentials, base]
+      runtime:
+        description: Target C/C++ runtime (independent of dynamic host Qt)
+        type: choice
+        options: [static, dynamic]
       lto: {type: boolean, default: true}
       publish: {type: boolean, default: false}
 

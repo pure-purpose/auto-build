@@ -1,13 +1,13 @@
 # Auto Build
 
-Windows x64 静态库构建仓库。GitHub Actions 负责调度，Python 3.12 标准库负责版本解析、工具链、验证及发布，SkiaSharp 保留 Nushell 和 GN 构建步骤。默认不缓存编译目录或第三方源码。
+Windows x64 静态库构建仓库。GitHub Actions 负责调度，CMake Presets 管理 Qt 配置，Python 3.12 标准库负责版本解析、工具链、验证及发布，SkiaSharp 保留 Nushell 和 GN 构建步骤。默认不缓存编译目录或第三方源码。
 
 ## 使用
 
 | Actions 入口 | 触发 | 默认行为 |
 | --- | --- | --- |
 | Build SkiaSharp | 每天 03:00 UTC 或手动 | 每日检测上游稳定标签，缺少完整 Release 时构建并发布。手动默认仅构建 |
-| Build Qt | 手动 | 输入 Qt 6.5 或更新的 Qt 6 稳定版，如 6.10.2。默认四个目标、essentials、Release、静态运行库、LTO |
+| Build Qt | 手动 | 输入 Qt 6.5 或更新的 Qt 6 稳定版，如 6.12.1。默认四个目标、essentials、Release、静态运行库、LTO |
 | Release artifacts | 手动 | 输入本仓库默认分支已成功构建的 Run ID，校验后发布原产物，无需重新编译 |
 
 手动构建勾选 publish 可在全部选定目标通过后直接发布。只选一个工具链时仅发布所选目标。发布必须来自默认分支。历史 Run 的 plan 和所有 sdk-* Artifacts 仍需在保留期内。首次验证建议使用单一目标和 base，然后验证完整矩阵。
@@ -31,15 +31,31 @@ MSVC 的 AVX2 选项与 x86-64-v3 定义有差异。下游使用 LTO 时应匹�
 
 ## Qt
 
-Windows 使用 Qt 官方 ZIP，校验 SHA256 后仅解压所选模块及顶层构建文件。构建目录优先使用 C 盘和工作区所在盘中可用空间较大的卷，并尝试启用 NTFS 压缩。解压时每 30 秒、编译时每 2 分钟报告可用空间。编译结束或失败时按扩展名统计压缩前的文件大小，列出最大的十个库。MSVC 和 clang-cl 只支持 VS 2026 Stable，仅 MSVC 禁用预编译头。
+`base` 构建 qtbase。`essentials` 另外构建 qtshadertools、qtdeclarative、qtsvg、qtimageformats、qttools、qttranslations。见[模块配置](packages/qt/package.toml)。Qt PDF 和 WebEngine 暂未包含。
 
-SDK 保留库以及 moc、uic、rcc 等编译工具。essentials 还包含 qsb、QML 编译和导入扫描工具、lrelease 等。Assistant、Designer 和 Linguist 图形程序、QDoc、QML 预览和分析工具可使用单独安装的动态版 Qt。静态包仍保留 Help 和 Designer 的库目标。
+### 构建流程
 
-scripts/qt_source.py 在临时源码目录中裁剪工具。仅对 MinGW GCC 的 LTO 构建给 Qt 的 AVX 汇编宏加防重复定义保护。build-info.json 和发布清单记录源码修改前后的 SHA256 和实际安装的程序列表。
+1. `resolve` 固定源码 ZIP、SHA-256、模块及工具链。每个 Runner 独立下载和选择性解压，避免上传和再解压多 GB 的源码树。工具链、临时文件、源码、构建树、安装目录和归档共用一个新目录，优先选系统、工作区和 Runner 临时目录所在卷中可用空间最多的卷。构建和安装目录尝试启用 NTFS 压缩。
+2. `host` 读取 Qt 官方 Windows 在线安装器索引，校验索引及各组件的 SHA-256，用同版本动态 Qt 提供 moc、uic、rcc 等工具。essentials 还需要 Qt Declarative、Shader Tools、SVG 和 Qt Tools。四个编译器共享同一份 `qt-host` 临时 Artifact，保留一天。过期后需重跑准备任务。Release 只读取 plan 和 sdk-*，无需该临时文件。
+3. [Windows 预设](cmake/presets/windows.json)定义编译器、指令集和 IPO。[Qt 预设](packages/qt/CMakePresets.json)定义目标 SDK 和消费端配置。启用 LTO 时由 CMake 管理 IPO，保留 Qt Quick 的 MSVC 例外。仅 MSVC 关闭 PCH。MinGW 使用 -O3，LLVM-MinGW 使用 LLD。
+4. [补丁目录](packages/qt/patches/6.12.1)按 Qt 版本组织。0005 和 0007 排除工具、应用及对应安装链接。MSVC LTO 构建 Shader Tools 时用 0002 关闭 glslang 单个源文件的 LTO。GCC LTO 用 0003 防止 AVX 汇编宏重复定义。其他版本优先使用同名版本目录，缺少时尝试 6.12.1 补丁，无法干净应用即失败。6.5 是输入下限，实际可用性取决于官方工具包和补丁兼容性。
+5. 安装后拒绝含 EXE 或 DLL 的目标 SDK。打包后移走原安装目录，解压到新目录，检查各模块和工具的实际路径，编译运行[消费端示例](packages/qt/tests/CMakeLists.txt)，验证 GUI、SQLite、Schannel 和可选 QML，并检查 DLL 依赖。只有 GCC LTO 消费端遇到已知 QComObject AddRef/Release 重复定义时才尝试用 `-Wl,--allow-multiple-definition` 重链。结果记录在 manifest.json。
 
-base 构建 qtbase。essentials 在此基础上加入 qtshadertools、qtdeclarative、qtsvg、qtimageformats、qttools、qttranslations。完整列表见 [模块配置](packages/qt/package.toml)。Qt PDF 和 WebEngine 暂不包含。
+### 使用静态 SDK
 
-解压 SDK 后，将 CMAKE_PREFIX_PATH 指向解压目录。分卷包需下载所有分卷并解压 .7z.001。使用与 manifest.json 对应的编译器、CRT 和链接选项。可参考 [下游示例](packages/qt/tests/CMakeLists.txt)。每个目标从解压后的 SDK 重新配置并运行示例，验证 GUI、SQLite、TLS 和可选 QML，再检查可执行文件依赖。
+下载全部分卷并解压 .7z.001，单卷直接解压 .7z。单独安装与 SDK 同版本的官方动态 Qt（6.12.1 使用 msvc2022_64，包含所需工具组件）。构建时只让 CMake 从静态 SDK 查找目标库，动态 Qt 仅提供本机运行的工具。以默认静态 CRT 的 MSVC base 包为例，在匹配的 VS 开发环境中运行以下 PowerShell 命令。
+
+```powershell
+cmake -S packages/qt/tests -B build-smoke -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  -DSDK_VERSION=6.12.1 -DPROFILE=base -DCMAKE_PREFIX_PATH=D:/sdk `
+  -DQT_HOST_PATH=D:/Qt/6.12.1/msvc2022_64 -DQT_FORCE_FIND_TOOLS=ON `
+  -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON `
+  -DCMAKE_CXX_FLAGS=/arch:AVX2
+cmake --build build-smoke
+./build-smoke/smoke.exe
+```
+
+`runtime` 只控制目标 C/C++ 运行库，Qt 始终静态链接。MSVC 和 clang-cl 的 static 对应 /MT，dynamic 对应 /MD。两种 MinGW 的 static 在最终链接时加 -static，dynamic 沿用工具链默认值，可能需要部署运行库 DLL。工具链、运行库及 LTO 应与 build-info.json 匹配。动态 Host Tools 不随 SDK 分发，运行应用无需将动态 Qt 加到 PATH。
 
 Release 标签为 qt/vX.Y.Z-rN，每次发布自增。重新使用同一 Qt 版本时可保留先前工具链生成的 SDK。分发前请核对选用的 Qt 及第三方组件许可，SDK 中的模块许可证目录不能替代应用的合规审查。
 
@@ -50,6 +66,7 @@ Release 标签为 qt/vX.Y.Z-rN，每次发布自增。重新使用同一 Qt 版�
 ## 维护
 
 - 入口位于 .github/workflows。_build.yml 复用解析、安装、矩阵、验证与归档，release.yml 汇总发布。
-- packages/<name>/package.toml 声明支持的目标。添加新软件包时补充源码解析、构建和验证逻辑，并加入 release.py 的可信入口列表。
+- 新增 CMake 软件包时可复用 Windows 预设。需要 vcpkg 时由包提供自己的 manifest 和 triplet。SkiaSharp 继续使用 Nushell 与 GN。
+- `packages/<name>/package.toml` 声明支持的目标。添加新软件包时补充源码解析、构建和验证逻辑，并加入 release.py 的可信入口列表。
 - toolchains/registry.toml 定义源及文件匹配规则。scripts/resolve.py 负责版本选择，scripts/install.py 面向干净的 Windows 托管 Runner。
 - 在仓库根目录运行 python -m unittest discover -s tests -v 和 actionlint。完整 SDK 测试需要 Windows Runner，建议先关闭 publish 验证。

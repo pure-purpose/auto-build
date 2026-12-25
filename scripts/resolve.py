@@ -109,7 +109,11 @@ def plan(package, opts):
                   commit=os.environ["GITHUB_SHA"], run=os.environ["GITHUB_RUN_ID"])
     if package == "qt":
         profile = opts.get("profile", "essentials")
-        result.update(profile=profile, modules=cfg["profiles"][profile], lto=opts.get("lto", True))
+        runtime = opts.get("runtime", "static")
+        if runtime not in ("static", "dynamic"):
+            raise ValueError(runtime)
+        result.update(profile=profile, modules=cfg["profiles"][profile], lto=opts.get("lto", True),
+                      runtime=runtime)
     return result
 
 

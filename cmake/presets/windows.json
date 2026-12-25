@@ -1,0 +1,84 @@
+{
+  "version": 8,
+  "configurePresets": [
+    {
+      "name": "windows-release",
+      "hidden": true,
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE": { "type": "BOOL", "value": "$env{AB_LTO}" },
+        "CMAKE_JOB_POOLS": "link=1",
+        "CMAKE_JOB_POOL_LINK": "link",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": true
+      }
+    },
+    {
+      "name": "msvc-abi",
+      "hidden": true,
+      "inherits": "windows-release",
+      "cacheVariables": {
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$env{AB_CRT_SUFFIX}"
+      }
+    },
+    {
+      "name": "msvc",
+      "hidden": true,
+      "inherits": "msvc-abi",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl",
+        "CMAKE_AR": "lib",
+        "CMAKE_C_FLAGS_INIT": "/arch:AVX2",
+        "CMAKE_CXX_FLAGS_INIT": "/arch:AVX2",
+        "CMAKE_DISABLE_PRECOMPILE_HEADERS": true
+      }
+    },
+    {
+      "name": "clang-cl",
+      "hidden": true,
+      "inherits": "msvc-abi",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_CXX_COMPILER": "clang-cl",
+        "CMAKE_AR": "llvm-lib",
+        "CMAKE_LINKER_TYPE": "LLD",
+        "CMAKE_C_FLAGS_INIT": "/clang:-march=x86-64-v3",
+        "CMAKE_CXX_FLAGS_INIT": "/clang:-march=x86-64-v3"
+      }
+    },
+    {
+      "name": "mingw",
+      "hidden": true,
+      "inherits": "windows-release",
+      "cacheVariables": {
+        "CMAKE_C_FLAGS_INIT": "-march=x86-64-v3 -ffunction-sections -fdata-sections",
+        "CMAKE_CXX_FLAGS_INIT": "-march=x86-64-v3 -ffunction-sections -fdata-sections",
+        "CMAKE_EXE_LINKER_FLAGS_INIT": "$env{AB_MINGW_RUNTIME} -Wl,--gc-sections"
+      }
+    },
+    {
+      "name": "mingw-gcc",
+      "hidden": true,
+      "inherits": "mingw",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "gcc",
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_AR": "gcc-ar",
+        "CMAKE_RANLIB": "gcc-ranlib"
+      }
+    },
+    {
+      "name": "llvm-mingw",
+      "hidden": true,
+      "inherits": "mingw",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_AR": "llvm-ar",
+        "CMAKE_RANLIB": "llvm-ranlib",
+        "CMAKE_LINKER_TYPE": "LLD"
+      }
+    }
+  ]
+}

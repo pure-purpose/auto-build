@@ -10,36 +10,10 @@ from pathlib import Path
 
 from common import ROOT, capture, run, save, sha
 from install import download
-from qt_source import prepare_sources, sdk_options, verify_tools
+from qt_source import prepare_sources
+from qt_host import restore
 
-DIST = ROOT / "dist"
-
-
-def cmake_flags(target, lto):
-    cc, cxx, ar, arch, opt = {
-        "msvc": ("cl", "cl", "lib", "/arch:AVX2", "/GL"),
-        "clang-cl": ("clang-cl", "clang-cl", "llvm-lib", "/clang:-march=x86-64-v3", "-flto=thin"),
-        "mingw-gcc": ("gcc", "g++", "gcc-ar", "-march=x86-64-v3", "-flto"),
-        "llvm-mingw": ("clang", "clang++", "llvm-ar", "-march=x86-64-v3", "-flto=thin"),
-    }[target]
-    compile_flags = arch + (" " + opt if lto else "")
-    link = ""
-    flags = ["-DCMAKE_BUILD_TYPE=Release"]
-    if target in ("msvc", "clang-cl"):
-        flags.append("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded")
-        if target == "clang-cl":
-            flags.append("-DCMAKE_LINKER_TYPE=LLD")
-        elif lto:
-            link = "/LTCG"
-    else:
-        link = "-static" + (" " + opt if lto else "")
-        if target == "llvm-mingw":
-            link += " -fuse-ld=lld"
-        flags.append("-DCMAKE_RANLIB=" + ("gcc-ranlib" if target == "mingw-gcc" else "llvm-ranlib"))
-    flags += [f"-DCMAKE_C_COMPILER={cc}", f"-DCMAKE_CXX_COMPILER={cxx}",
-              f"-DCMAKE_AR={ar}", f"-DCMAKE_C_FLAGS={compile_flags}",
-              f"-DCMAKE_CXX_FLAGS={compile_flags}", f"-DCMAKE_EXE_LINKER_FLAGS={link}"]
-    return flags
+DIST = Path(os.environ.get("AB_DIST", ROOT / "dist"))
 
 
 def extract_qt(archive, src, modules):
@@ -72,14 +46,6 @@ def extract_qt(archive, src, modules):
     print(f"Qt extracted in {time.monotonic() - started:.1f}s", flush=True)
 
 
-def build_directory():
-    # GitHub Windows images can have a separate workspace volume.
-    drives = sorted({Path("C:/"), Path(ROOT.anchor)})
-    for drive in drives:
-        print(f"{drive} has {shutil.disk_usage(drive).free/2**30:.1f} GiB free", flush=True)
-    return max(drives, key=lambda d: shutil.disk_usage(d).free) / "b"
-
-
 def report_sizes(build):
     sizes = Counter()
     libraries = []
@@ -104,9 +70,9 @@ def report_sizes(build):
     return dict(sizes)
 
 
-def compile_qt(build):
+def compile_qt(build, env):
     args = ["cmake", "--build", build, "--parallel", "4"]
-    with subprocess.Popen(args) as proc:
+    with subprocess.Popen(args, env=env) as proc:
         while proc.poll() is None:
             print(f"Build disk {build.drive}: {shutil.disk_usage(build).free/2**30:.1f} GiB free", flush=True)
             try:
@@ -117,91 +83,145 @@ def compile_qt(build):
             raise subprocess.CalledProcessError(proc.returncode, args)
 
 
+def preset_env(work, plan, target):
+    static = plan["runtime"] == "static"
+    microsoft = target in ("msvc", "clang-cl")
+    return dict(os.environ, AB_ROOT=work.as_posix(), AB_PROFILE=plan["profile"],
+                AB_VERSION=plan["version"], AB_LTO="ON" if plan["lto"] else "OFF",
+                AB_CRT_SUFFIX="" if static else "DLL",
+                AB_STATIC_CRT="ON" if microsoft and static else "OFF",
+                AB_MINGW_RUNTIME="-static" if static else "",
+                QT_HOST_PATH=(work / "host").as_posix(),
+                QT_BUILD_SUBMODULES=";".join(plan["modules"]))
+
+
+def verify_flags(build, target, plan):
+    commands = json.loads((build / "compile_commands.json").read_bytes())
+    core = next(e["command"] for e in commands if Path(e["file"]).name == "qcoreapplication.cpp")
+    flags = core.split()
+    isa = {"msvc": "/arch:AVX2", "clang-cl": "/clang:-march=x86-64-v3"}.get(target, "-march=x86-64-v3")
+    lto = [f for f in flags if f in ("-GL", "/GL") or f.startswith("-flto")]
+    if isa not in flags or bool(lto) != plan["lto"]:
+        raise ValueError(f"Unexpected ISA or LTO in {core}")
+    result = [isa, *lto]
+    if target in ("msvc", "clang-cl"):
+        crt = "MT" if plan["runtime"] == "static" else "MD"
+        if not any(f in ("-" + crt, "/" + crt) for f in flags):
+            raise ValueError(f"Expected {crt} in {core}")
+        result.append("/" + crt)
+    else:
+        if "-O3" not in flags:
+            raise ValueError(f"Expected -O3 in {core}")
+        result.append("-O3")
+    return result
+
+
+def check_origins(work):
+    seen = set()
+    for line in (work / "app/origins.txt").read_text().splitlines():
+        kind, path = line.split("=", 1)
+        seen.add(kind)
+        if not Path(path).resolve(strict=True).is_relative_to((work / kind).resolve()):
+            raise ValueError(f"Unexpected {kind} input: {path}")
+        print(line)
+    if seen != {"host", "verify"}:
+        raise ValueError("Expected both host tools and target libraries")
+
+
+def known_gcc_duplicates(output):
+    errors = [line for line in output.splitlines() if "multiple definition" in line]
+    return bool(errors) and all(re.search(r"QComObject.*(Release|AddRef)", line) for line in errors)
+
+
+def verify_consumer(work, plan, target, env):
+    project = ROOT / "packages/qt/tests"
+    app = work / "app"
+    run("cmake", "--preset", "test-" + target, cwd=project, env=env)
+    check_origins(work)
+    cmd = ["cmake", "--build", app, "--verbose"]
+    workaround = False
+    if target == "mingw-gcc" and plan["lto"]:
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace", env=env)
+        print(result.stdout, flush=True)
+        if result.returncode:
+            if not known_gcc_duplicates(result.stdout):
+                result.check_returncode()
+            print("::warning::Retrying GCC smoke link for QComObject COMDAT duplicates")
+            run("cmake", "-S", project, "-B", app, "-DQT_GCC_COMDAT_WORKAROUND=ON", env=env)
+            run(*cmd, env=env)
+            workaround = True
+    else:
+        run(*cmd, env=env)
+    exe = app / "smoke.exe"
+    if target == "msvc":
+        imports = capture("dumpbin", "/dependents", exe)
+    else:
+        imports = capture("objdump" if target == "mingw-gcc" else "llvm-objdump", "-p", exe)
+    dlls = sorted(set(re.findall(r"[\w.+-]+\.dll\b", imports, re.I)))
+    print("smoke.exe imports:", dlls, flush=True)
+    runtime = r"(libgcc.*|libstdc\+\+.*|libwinpthread.*|libc\+\+.*|libunwind.*|msvcp14.*|vcruntime14.*)\.dll"
+    static = plan["runtime"] == "static"
+    if any(d.lower().startswith("qt6") or (static and re.fullmatch(runtime, d, re.I)) for d in dlls):
+        raise ValueError(f"Unexpected dynamic dependency: {dlls}")
+    windows = Path(os.environ["SystemRoot"])
+    paths = [windows / "System32", windows]
+    if not static and target in ("mingw-gcc", "llvm-mingw"):
+        paths.append(Path(shutil.which("g++" if target == "mingw-gcc" else "clang++")).parent)
+    run(exe, cwd=app, env=dict(os.environ, PATH=os.pathsep.join(map(str, paths))))
+    return dict(imports=dlls, gcc_comdat_workaround=workaround)
+
+
 def qt(plan, target, installed):
-    src, sdk, test = map(Path, ["C:/src", "C:/sdk", "C:/verify"])
-    archive = Path("C:/tc") / plan["source"]["url"].split("/")[-1]
+    work = Path(os.environ["AB_ROOT"])
+    src, build, sdk, test = (work / name for name in ("src", "b", "sdk", "verify"))
+    host = restore(work, plan)
+    archive = work / plan["source"]["url"].split("/")[-1]
     download(plan["source"], archive)
     extract_qt(archive, src, plan["modules"])
     archive.unlink()
-    patches = prepare_sources(src, plan["modules"], target, plan["lto"])
-    build = build_directory()
+    patches = prepare_sources(src, plan, target)
     for folder in (build, sdk, test):
         folder.mkdir()
-        # Mark only newly created directories; descendants inherit NTFS compression.
         if subprocess.run(["compact.exe", "/C", "/Q", folder]).returncode:
             print(f"::warning::Compression unavailable on {folder}")
-    flags = cmake_flags(target, plan["lto"])
-    options = sdk_options(plan["modules"])
-    args = ["-release", "-static", "-prefix", sdk.as_posix(), "-nomake", "examples",
-            "-nomake", "tests", "-submodules", ",".join(plan["modules"]),
-            "-schannel", "-qt-sqlite", "-sql-sqlite"]
-    if target in ("msvc", "clang-cl"):
-        args.append("-static-runtime")
-    if target == "msvc":
-        args.append("-no-pch")
-    run(src / "configure.bat", *args, "--", *flags, *options, "-DCMAKE_JOB_POOLS=link=1",
-        "-DCMAKE_JOB_POOL_LINK=link", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
-        cwd=build, env=dict(os.environ, CMAKE_GENERATOR="Ninja"))
-    # Check the actual generated commands, including options that Qt may override.
-    commands = json.loads((build / "compile_commands.json").read_bytes())
-    if any("qlitehtml" in Path(entry["file"]).parts for entry in commands):
-        raise ValueError("Unexpected Qt Assistant dependency: qlitehtml")
-    core = next(entry["command"] for entry in commands if Path(entry["file"]).name == "qcoreapplication.cpp")
-    del commands
-    for flag in next(arg for arg in flags if arg.startswith("-DCMAKE_CXX_FLAGS=")).split("=", 1)[1].split():
-        if flag not in core:
-            raise ValueError(f"Missing Qt Core compiler flag: {flag}")
+    preset = "qt-" + target
+    env = preset_env(work, plan, target)
+    save(src / "CMakeUserPresets.json", dict(version=8, include=[
+        (ROOT / "packages/qt/CMakePresets.json").as_posix()]))
+    run("cmake", "--preset", preset, cwd=src, env=env)
+    flags = verify_flags(build, target, plan)
     try:
-        compile_qt(build)
+        compile_qt(build, env)
     finally:
         sizes = report_sizes(build)
-    run("cmake", "--install", build)
-    programs = verify_tools(sdk, plan["modules"])
-    # Release build trees can be larger than the entire installed SDK.
-    # Keep them for diagnosis until the install succeeds.
-    if build.resolve() in (Path("C:/b"), Path(ROOT.anchor) / "b") and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted":
+    run("cmake", "--install", build, env=env)
+    programs = [p.relative_to(sdk).as_posix() for p in sdk.rglob("*") if p.suffix.lower() in (".exe", ".dll")]
+    if programs:
+        raise ValueError(f"Unexpected executables or dynamic libraries in target SDK: {programs}")
+    if os.getenv("RUNNER_ENVIRONMENT") == "github-hosted" and build.resolve() == work.resolve() / "b":
         shutil.rmtree(build)
     for module in plan["modules"]:
         folder = src / module / "LICENSES"
         if folder.exists():
             shutil.copytree(folder, sdk / "licenses" / module, dirs_exist_ok=True)
-    info = dict(**plan, target=target, installed=installed["info"], configure=args, flags=flags + options,
-                patches=patches, programs=programs, build_bytes_by_extension=sizes,
+    info = dict(**plan, target=target, installed=installed["info"], preset=preset, flags=flags,
+                patches=patches, host=host, build_bytes_by_extension=sizes,
                 cmake=capture("cmake", "--version").splitlines()[0], ninja=capture("ninja", "--version"))
     info["tools"] = installed["tools"]
     save(sdk / "build-info.json", info)
     save(sdk / "toolchain.lock.json", {"tools": installed["tools"]})
     isa = "avx2" if target == "msvc" else "v3"
-    opt = ("thinlto" if target in ("clang-cl", "llvm-mingw") else "lto") if plan["lto"] else "no-lto"
+    opt = "thinlto" if "-flto=thin" in flags else ("lto" if plan["lto"] else "no-lto")
     version = installed["tools"][target]["version"]
-    name = f"qt-{plan['version']}-{plan['profile']}-win-x64-{isa}-{target}-{version}-static-{opt}.7z"
+    name = (f"qt-{plan['version']}-{plan['profile']}-win-x64-{isa}-{target}-{version}"
+            f"-static-{plan['runtime']}-crt-{opt}.7z")
     archive = DIST / name
     run("7z", "a", "-mx5", "-v1900m", archive, ".", cwd=sdk)
     archive = Path(str(archive) + ".001")
-    # Keep the original install prefix unavailable during the consumer build.
-    sdk.rename(Path("C:/original-sdk"))
+    sdk.rename(work / "original-sdk")
     run("7z", "x", archive, f"-o{test}")
-    run("cmake", "-G", "Ninja", "-S", ROOT / "packages/qt/tests", "-B", test / "app",
-        *flags, f"-DCMAKE_PREFIX_PATH={test.as_posix()}", f"-DPROFILE={plan['profile']}")
-    run("cmake", "--build", test / "app", "--verbose")
-    exe = test / "app/smoke.exe"
-    if target == "msvc":
-        imports = capture("dumpbin", "/dependents", exe)
-    elif target == "mingw-gcc":
-        imports = capture("objdump", "-p", exe)
-    else:
-        imports = capture("llvm-objdump", "-p", exe)
-    print("smoke.exe imports:", sorted(set(re.findall(r"[\w.+-]+\.dll\b", imports, re.I))), flush=True)
-    if re.search(r"(Qt6\w+|libgcc\S*|libstdc\+\+\S*|libwinpthread\S*|libc\+\+|msvcp14\w*|vcruntime14\w*)\.dll", imports, re.I):
-        raise ValueError("Unexpected dynamic dependency:\n" + imports)
-    # Do not pick up unrelated DLLs from the runner's developer tools.
-    windows = Path(os.environ["SystemRoot"])
-    env = dict(os.environ, PATH=os.pathsep.join(map(str, [windows / "System32", windows])))
-    try:
-        run(exe, cwd=exe.parent, env=env)
-    except subprocess.CalledProcessError as exc:
-        print(f"smoke.exe exit: 0x{exc.returncode & 0xffffffff:08X}\n{imports}", flush=True)
-        raise
+    info["verification"] = verify_consumer(work, plan, target, env)
     if not (DIST / (name + ".002")).exists():
         archive.rename(DIST / name)
     return info

@@ -1,0 +1,18 @@
+diff --git a/qtshadertools/src/glslang/CMakeLists.txt b/qtshadertools/src/glslang/CMakeLists.txt
+index 5ea9847..a51c436 100644
+--- a/qtshadertools/src/glslang/CMakeLists.txt
++++ b/qtshadertools/src/glslang/CMakeLists.txt
+@@ -152,6 +152,13 @@ qt_set_symbol_visibility_hidden(BundledGlslang_Glslang)
+ 
+ set_target_properties(BundledGlslang_Glslang PROPERTIES UNITY_BUILD OFF)
+ 
++if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
++    set_source_files_properties(
++        ../3rdparty/glslang/glslang/MachineIndependent/preprocessor/Pp.cpp
++        PROPERTIES COMPILE_OPTIONS "/GL-"
++    )
++endif()
++
+ ## Scopes:
+ #####################################################################
+ 

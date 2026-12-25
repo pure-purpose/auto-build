@@ -35,9 +35,36 @@ jobs:
           path: plan.json
           overwrite: true
 
-  build:
+  host:
     needs: resolve
-    if: needs.resolve.outputs.build == 'true'
+    if: inputs.package == 'qt' && needs.resolve.outputs.build == 'true'
+    runs-on: windows-2025-vs2026
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python scripts/workspace.py
+      - run: python scripts/qt_host.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qt-host
+          path: ${{ env.AB_ROOT }}/share
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  build:
+    needs: [resolve, host]
+    if: >-
+      always() && !cancelled() && needs.resolve.outputs.build == 'true' &&
+      (inputs.package == 'skiasharp' || needs.host.result == 'success')
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
@@ -55,6 +82,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - if: inputs.package == 'qt'
+        run: python scripts/workspace.py
+      - if: inputs.package == 'qt'
+        uses: actions/download-artifact@v4
+        with:
+          name: qt-host
+          path: ${{ env.AB_ROOT }}/share
       - run: python scripts/install.py
       - if: inputs.package == 'skiasharp'
         uses: ./.github/actions/skia-setup
@@ -65,14 +99,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-${{ matrix.target }}
-          path: dist/
+          path: ${{ env.AB_DIST || 'dist' }}
           compression-level: 0
           if-no-files-found: error
           overwrite: true
 
   publish:
     needs: build
-    if: inputs.publish
+    if: ${{ !cancelled() && inputs.publish && needs.build.result == 'success' }}
     uses: ./.github/workflows/release.yml
     permissions:
       contents: write

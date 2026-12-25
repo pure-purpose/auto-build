@@ -1,0 +1,90 @@
+diff --git a/qtbase/cmake/QtAppHelpers.cmake b/qtbase/cmake/QtAppHelpers.cmake
+index 9bd6c21..772b776 100644
+--- a/qtbase/cmake/QtAppHelpers.cmake
++++ b/qtbase/cmake/QtAppHelpers.cmake
+@@ -29,6 +29,10 @@ function(qt_internal_add_app target)
+     )
+     _qt_internal_validate_all_args_are_parsed(arg)
+ 
++    if(NOT QT_BUILD_TOOLS_BY_DEFAULT AND QT_EXCLUDE_ALL_APPS_FROM_DEFAULT_TARGET)
++        set(__qt_exclude_tool_directories "${CMAKE_CURRENT_SOURCE_DIR}")
++    endif()
++
+     set(exceptions "")
+     if(arg_EXCEPTIONS)
+         set(exceptions EXCEPTIONS)
+@@ -117,8 +121,17 @@ function(qt_internal_add_app target)
+ 
+     # Install versioned link if requested.
+     if(NOT arg_NO_INSTALL AND arg_INSTALL_VERSIONED_LINK)
+-        qt_internal_install_versioned_link(WORKING_DIRECTORY "${arg_INSTALL_DIR}"
+-        TARGETS ${target})
++        get_target_property(excluded_from_default_target "${target}"
++            _qt_internal_excluded_from_default_target)
++        set(versioned_link_component_args "")
++        if(excluded_from_default_target)
++            set(versioned_link_component_args COMPONENT "ExcludedExecutables")
++        endif()
++        qt_internal_install_versioned_link(
++            WORKING_DIRECTORY "${arg_INSTALL_DIR}"
++            TARGETS ${target}
++            ${versioned_link_component_args}
++        )
+     endif()
+ 
+     if(QT_GENERATE_SBOM)
+diff --git a/qtbase/cmake/QtInstallHelpers.cmake b/qtbase/cmake/QtInstallHelpers.cmake
+index 912489b..4ad65ff 100644
+--- a/qtbase/cmake/QtInstallHelpers.cmake
++++ b/qtbase/cmake/QtInstallHelpers.cmake
+@@ -125,7 +125,7 @@ function(qt_internal_install_versioned_link)
+     endif()
+ 
+     set(options)
+-    set(oneValueArgs "WORKING_DIRECTORY;SUFFIX")
++    set(oneValueArgs "WORKING_DIRECTORY;SUFFIX;COMPONENT")
+     set(multiValueArgs "TARGETS;PROGRAMS")
+     cmake_parse_arguments(arg "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
+ 
+@@ -133,7 +133,8 @@ function(qt_internal_install_versioned_link)
+         foreach(target "${arg_TARGETS}")
+             _qt_internal_create_versioned_link_or_copy("${arg_WORKING_DIRECTORY}"
+                 $<TARGET_FILE_BASE_NAME:${target}>
+-                $<TARGET_FILE_SUFFIX:${target}>)
++                $<TARGET_FILE_SUFFIX:${target}>
++                "${arg_COMPONENT}")
+         endforeach()
+     endif()
+ 
+@@ -141,7 +142,8 @@ function(qt_internal_install_versioned_link)
+         foreach(program "${arg_PROGRAMS}")
+             _qt_internal_create_versioned_link_or_copy("${arg_WORKING_DIRECTORY}"
+                 "${program}"
+-                "${arg_SUFFIX}")
++                "${arg_SUFFIX}"
++                "${arg_COMPONENT}")
+         endforeach()
+     endif()
+ endfunction()
+@@ -150,7 +152,7 @@ endfunction()
+ # base_name${PROJECT_VERSION_MAJOR}.
+ #
+ # If no hard link can be created, make a copy instead.
+-function(_qt_internal_create_versioned_link_or_copy install_dir base_name suffix)
++function(_qt_internal_create_versioned_link_or_copy install_dir base_name suffix component)
+     qt_path_join(install_base_file_path "$\{qt_full_install_prefix}"
+         "${install_dir}" "${base_name}")
+     set(original "${install_base_file_path}${suffix}")
+@@ -181,7 +183,11 @@ function(_qt_internal_create_versioned_link_or_copy install_dir base_name suffix
+     endif()
+ 
+     list(JOIN code "\n" code)
+-    install(CODE "${code}")
++    if(component)
++        install(CODE "${code}" COMPONENT "${component}" EXCLUDE_FROM_ALL)
++    else()
++        install(CODE "${code}")
++    endif()
+ endfunction()
+ 
+ # Use case is copying files or directories in a non-prefix build with each build, so that changes

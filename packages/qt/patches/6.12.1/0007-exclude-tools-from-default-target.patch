@@ -1,0 +1,64 @@
+diff --git a/qtbase/cmake/QtToolHelpers.cmake b/qtbase/cmake/QtToolHelpers.cmake
+index 7310cbb..f655de3 100644
+--- a/qtbase/cmake/QtToolHelpers.cmake
++++ b/qtbase/cmake/QtToolHelpers.cmake
+@@ -80,6 +80,10 @@ function(qt_internal_add_tool target_name)
+         "${multi_value_keywords}")
+     _qt_internal_validate_all_args_are_parsed(arg)
+ 
++    if(NOT QT_BUILD_TOOLS_BY_DEFAULT AND QT_EXCLUDE_ALL_APPS_FROM_DEFAULT_TARGET)
++        set(__qt_exclude_tool_directories "${CMAKE_CURRENT_SOURCE_DIR}")
++    endif()
++
+     qt_internal_find_tool(will_build_tools ${target_name} "${arg_TOOLS_TARGET}")
+ 
+     if(NOT will_build_tools)
+@@ -157,6 +161,11 @@ function(qt_internal_add_tool target_name)
+     )
+     qt_internal_add_target_aliases("${target_name}")
+     qt_internal_adjust_main_config_runtime_output_dir("${target_name}" "${output_dir}")
++    get_target_property(exclude_from_all "${target_name}"
++        _qt_internal_excluded_from_default_target)
++    if(NOT exclude_from_all)
++        set(exclude_from_all FALSE)
++    endif()
+ 
+     if (WIN32)
+         _qt_internal_generate_win32_rc_file_and_manifest("${target_name}")
+@@ -233,9 +242,17 @@ function(qt_internal_add_tool target_name)
+ 
+         qt_get_cmake_configurations(cmake_configs)
+ 
++        if(exclude_from_all)
++            set(install_component "ExcludedExecutables")
++            set(exclude_from_all_install_args EXCLUDE_FROM_ALL)
++        else()
++            set(install_component "host_tools")
++            set(exclude_from_all_install_args "")
++        endif()
+         set(install_initial_call_args
+             EXPORT "${INSTALL_CMAKE_NAMESPACE}${arg_TOOLS_TARGET}ToolsTargets"
+-            COMPONENT host_tools
++            COMPONENT "${install_component}"
++            ${exclude_from_all_install_args}
+         )
+ 
+         foreach(cmake_config ${cmake_configs})
+@@ -272,8 +289,15 @@ function(qt_internal_add_tool target_name)
+         endforeach()
+ 
+         if(arg_INSTALL_VERSIONED_LINK)
+-            qt_internal_install_versioned_link(WORKING_DIRECTORY "${install_dir}"
+-            TARGETS "${target_name}")
++            set(versioned_link_component_args "")
++            if(exclude_from_all)
++                set(versioned_link_component_args COMPONENT "ExcludedExecutables")
++            endif()
++            qt_internal_install_versioned_link(
++                WORKING_DIRECTORY "${install_dir}"
++                TARGETS "${target_name}"
++                ${versioned_link_component_args}
++            )
+         endif()
+ 
+         qt_apply_rpaths(TARGET "${target_name}" INSTALL_PATH "${install_dir}" RELATIVE_RPATH)

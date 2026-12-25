@@ -8,7 +8,7 @@ from pathlib import Path
 
 from common import capture, run, save, sha
 
-TC = Path("C:/tc")
+TC = Path(os.getenv("AB_ROOT", "C:/")) / "tc"
 
 
 def download(spec, path):

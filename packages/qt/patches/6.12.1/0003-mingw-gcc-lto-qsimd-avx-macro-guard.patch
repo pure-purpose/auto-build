@@ -1,0 +1,21 @@
+diff --git a/qtbase/src/corelib/global/qsimd_p.h b/qtbase/src/corelib/global/qsimd_p.h
+index aff2677..0fd15c8 100644
+--- a/qtbase/src/corelib/global/qsimd_p.h
++++ b/qtbase/src/corelib/global/qsimd_p.h
+@@ -195,6 +195,8 @@ QT_WARNING_DISABLE_INTEL(103)
+ // it to emit unaligned loads & stores
+ // See https://gcc.gnu.org/bugzilla/show_bug.cgi?id=49001
+ asm(
++    ".ifndef __qt_lto_avx_macros_defined\n"
++    ".set __qt_lto_avx_macros_defined, 1\n"
+     ".macro vmovapd args:vararg\n"
+     "    vmovupd \\args\n"
+     ".endm\n"
+@@ -210,6 +212,7 @@ asm(
+     ".macro vmovdqa64 args:vararg\n"
+     "    vmovdqu64 \\args\n"
+     ".endm\n"
++    ".endif\n"
+ );
+ #  endif
+ 
