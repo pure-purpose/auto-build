@@ -11,12 +11,48 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build
 import install
+import qt_source
 import release
 import resolve
 from common import save, sha
 
 
 class PipelineTests(unittest.TestCase):
+    def test_gcc_guard_scope(self):
+        names = ["vmovapd", "vmovaps", "vmovdqa", "vmovdqa32", "vmovdqa64"]
+        source = "asm(\n" + "".join(f'".macro {name} args:vararg\\n.endm\\n"\n' for name in names) + ");"
+        with tempfile.TemporaryDirectory() as t:
+            header = Path(t) / "qtbase/src/corelib/global/qsimd_p.h"
+            header.parent.mkdir(parents=True)
+            header.write_text(source)
+            for target, lto in (("mingw-gcc", False), ("llvm-mingw", True), ("msvc", True)):
+                self.assertEqual(qt_source.prepare_sources(Path(t), ["qtbase"], target, lto), [])
+            changes = qt_source.prepare_sources(Path(t), ["qtbase"], "mingw-gcc", True)
+            self.assertEqual(changes[0]["sha256"], sha(header))
+            result = header.read_text()
+            self.assertIn(".ifndef qt_win_avx_defined", result)
+            self.assertEqual(result.count(".endm"), 5)
+            self.assertEqual(qt_source.guard_gcc_avx(result), result)
+        with self.assertRaises(ValueError):
+            qt_source.guard_gcc_avx(source.replace("vmovaps", "different"))
+
+    def test_tool_selection(self):
+        cmake = "add_subdirectory(lib)\n  add_subdirectory(designer)\nadd_subdirectory(components)"
+        trimmed = qt_source.skip_directories(cmake, {"designer"})
+        self.assertEqual([l for l in trimmed.splitlines() if not l.startswith("#")],
+                         ["add_subdirectory(lib)", "add_subdirectory(components)"])
+        with tempfile.TemporaryDirectory() as t:
+            sdk = Path(t)
+            (sdk / "bin").mkdir()
+            for app in ("moc", "rcc", "uic"):
+                (sdk / "bin" / (app + ".exe")).touch()
+            qt_source.verify_tools(sdk, ["qtbase"])
+            with self.assertRaisesRegex(ValueError, "qmlcachegen"):
+                qt_source.verify_tools(sdk, ["qtbase", "qtdeclarative"])
+            (sdk / "bin/assistant.exe").touch()
+            with self.assertRaisesRegex(ValueError, "assistant"):
+                qt_source.verify_tools(sdk, ["qtbase"])
+
     def test_release_with_windows_binary(self):
         def llvm(version, assets, preview=False):
             return dict(tag_name=version, prerelease=preview, draft=False,
@@ -64,7 +100,7 @@ class PipelineTests(unittest.TestCase):
             with zipfile.ZipFile(archive, "w") as z:
                 for name in ("configure.bat", "qtbase/CMakeLists.txt", "qtwebengine/file", "qtquick3d/file"):
                     z.writestr(f"{archive.stem}/{name}", "test")
-            build.extract_qt(archive, src)
+            build.extract_qt(archive, src, ["qtbase"])
             self.assertTrue((src / "configure.bat").is_file())
             self.assertFalse((src / "qtwebengine").exists())
             self.assertFalse((src / "qtquick3d").exists())

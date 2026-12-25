@@ -31,7 +31,11 @@ MSVC 的 AVX2 选项与 x86-64-v3 定义有差异。下游使用 LTO 时应匹�
 
 ## Qt
 
-Windows 使用 Qt 官方完整 ZIP 源码包，校验 SHA256 后由 7-Zip 解压，跳过 qtwebengine 和 qtquick3d。解压期间每 30 秒报告耗时和磁盘空间变化。MSVC 和 clang-cl 只支持 VS 2026 Stable，旧版 VS 锁文件需重新生成。
+Windows 使用 Qt 官方 ZIP，校验 SHA256 后仅解压所选模块及顶层构建文件。构建目录优先使用 C 盘和工作区所在盘中可用空间较大的卷，并尝试启用 NTFS 压缩。解压时每 30 秒、编译时每 2 分钟报告可用空间。编译结束或失败时按扩展名统计压缩前的文件大小，列出最大的十个库。MSVC 和 clang-cl 只支持 VS 2026 Stable，仅 MSVC 禁用预编译头。
+
+SDK 保留库以及 moc、uic、rcc 等编译工具。essentials 还包含 qsb、QML 编译和导入扫描工具、lrelease 等。Assistant、Designer 和 Linguist 图形程序、QDoc、QML 预览和分析工具可使用单独安装的动态版 Qt。静态包仍保留 Help 和 Designer 的库目标。
+
+scripts/qt_source.py 在临时源码目录中裁剪工具。仅对 MinGW GCC 的 LTO 构建给 Qt 的 AVX 汇编宏加防重复定义保护。build-info.json 和发布清单记录源码修改前后的 SHA256 和实际安装的程序列表。
 
 base 构建 qtbase。essentials 在此基础上加入 qtshadertools、qtdeclarative、qtsvg、qtimageformats、qttools、qttranslations。完整列表见 [模块配置](packages/qt/package.toml)。Qt PDF 和 WebEngine 暂不包含。
 

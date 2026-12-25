@@ -15,7 +15,11 @@ qt_add_executable(smoke main.cpp)
 foreach(module IN LISTS modules)
     target_link_libraries(smoke PRIVATE Qt6::${module})
 endforeach()
-qt_import_plugins(smoke INCLUDE Qt6::QSQLiteDriverPlugin Qt6::QWindowsIntegrationPlugin)
+qt_import_plugins(smoke
+    INCLUDE_BY_TYPE sqldrivers Qt6::QSQLiteDriverPlugin
+    INCLUDE_BY_TYPE platforms Qt6::QWindowsIntegrationPlugin
+    INCLUDE_BY_TYPE tls Qt6::QSchannelBackendPlugin
+)
 if(PROFILE STREQUAL "essentials")
     target_compile_definitions(smoke PRIVATE TEST_QUICK)
     qt_add_qml_module(smoke URI Smoke QML_FILES Main.qml)

@@ -5,10 +5,12 @@ import shutil
 import subprocess
 import time
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 from common import ROOT, capture, run, save, sha
 from install import download
+from qt_source import prepare_sources, sdk_options, verify_tools
 
 DIST = ROOT / "dist"
 
@@ -40,13 +42,17 @@ def cmake_flags(target, lto):
     return flags
 
 
-def extract_qt(archive, src):
-    # Keep the short source prefix and the same exclusions as the tar.xz build.
+def extract_qt(archive, src, modules):
     started = time.monotonic()
     staging = archive.parent
     free = shutil.disk_usage(staging).free
     print(f"Extracting {archive} to {src} with 7-Zip", flush=True)
-    args = ["7z", "x", "-y", "-xr!qtwebengine", "-xr!qtquick3d", archive, f"-o{staging}"]
+    # Only exclude top-level repositories. Nested qt* directories can be dependencies.
+    with zipfile.ZipFile(archive) as z:
+        repos = {name.split("/")[1] for name in z.namelist()
+                 if name.startswith(archive.stem + "/qt") and name.count("/") >= 2}
+    excludes = [f"-x!{archive.stem}/{name}" for name in sorted(repos.difference(modules))]
+    args = ["7z", "x", "-y", *excludes, archive, f"-o{staging}"]
     with subprocess.Popen(args) as process:
         while True:
             try:
@@ -66,41 +72,101 @@ def extract_qt(archive, src):
     print(f"Qt extracted in {time.monotonic() - started:.1f}s", flush=True)
 
 
+def build_directory():
+    # GitHub Windows images can have a separate workspace volume.
+    drives = sorted({Path("C:/"), Path(ROOT.anchor)})
+    for drive in drives:
+        print(f"{drive} has {shutil.disk_usage(drive).free/2**30:.1f} GiB free", flush=True)
+    return max(drives, key=lambda d: shutil.disk_usage(d).free) / "b"
+
+
+def report_sizes(build):
+    sizes = Counter()
+    libraries = []
+    for folder, _, files in os.walk(build):
+        for name in files:
+            path = Path(folder) / name
+            ext = path.suffix.lower()
+            if ext not in {".obj", ".lib", ".a", ".pch", ".gch", ".pdb", ".exe"}:
+                continue
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            sizes[ext] += size
+            if ext in (".lib", ".a"):
+                libraries.append((size, path))
+    print("Logical build sizes (before NTFS compression):", flush=True)
+    for ext, size in sizes.most_common():
+        print(f"{ext}: {size/2**20:.1f} MiB")
+    for size, path in sorted(libraries, reverse=True)[:10]:
+        print(f"{path}: {size/2**20:.1f} MiB")
+    return dict(sizes)
+
+
+def compile_qt(build):
+    args = ["cmake", "--build", build, "--parallel", "4"]
+    with subprocess.Popen(args) as proc:
+        while proc.poll() is None:
+            print(f"Build disk {build.drive}: {shutil.disk_usage(build).free/2**30:.1f} GiB free", flush=True)
+            try:
+                proc.wait(timeout=120)
+            except subprocess.TimeoutExpired:
+                continue
+        if proc.returncode:
+            raise subprocess.CalledProcessError(proc.returncode, args)
+
+
 def qt(plan, target, installed):
-    src, build, sdk, test = map(Path, ["C:/src", "C:/b", "C:/sdk", "C:/verify"])
-    for folder in (build, sdk, test):
-        folder.mkdir()
+    src, sdk, test = map(Path, ["C:/src", "C:/sdk", "C:/verify"])
     archive = Path("C:/tc") / plan["source"]["url"].split("/")[-1]
     download(plan["source"], archive)
-    extract_qt(archive, src)
+    extract_qt(archive, src, plan["modules"])
     archive.unlink()
+    patches = prepare_sources(src, plan["modules"], target, plan["lto"])
+    build = build_directory()
+    for folder in (build, sdk, test):
+        folder.mkdir()
+        # Mark only newly created directories; descendants inherit NTFS compression.
+        if subprocess.run(["compact.exe", "/C", "/Q", folder]).returncode:
+            print(f"::warning::Compression unavailable on {folder}")
     flags = cmake_flags(target, plan["lto"])
+    options = sdk_options(plan["modules"])
     args = ["-release", "-static", "-prefix", sdk.as_posix(), "-nomake", "examples",
             "-nomake", "tests", "-submodules", ",".join(plan["modules"]),
             "-schannel", "-qt-sqlite", "-sql-sqlite"]
     if target in ("msvc", "clang-cl"):
-        args += ["-static-runtime"]
-    run(src / "configure.bat", *args, "--", *flags, "-DCMAKE_JOB_POOLS=link=1",
+        args.append("-static-runtime")
+    if target == "msvc":
+        args.append("-no-pch")
+    run(src / "configure.bat", *args, "--", *flags, *options, "-DCMAKE_JOB_POOLS=link=1",
         "-DCMAKE_JOB_POOL_LINK=link", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
         cwd=build, env=dict(os.environ, CMAKE_GENERATOR="Ninja"))
     # Check the actual generated commands, including options that Qt may override.
     commands = json.loads((build / "compile_commands.json").read_bytes())
+    if any("qlitehtml" in Path(entry["file"]).parts for entry in commands):
+        raise ValueError("Unexpected Qt Assistant dependency: qlitehtml")
     core = next(entry["command"] for entry in commands if Path(entry["file"]).name == "qcoreapplication.cpp")
     del commands
     for flag in next(arg for arg in flags if arg.startswith("-DCMAKE_CXX_FLAGS=")).split("=", 1)[1].split():
         if flag not in core:
             raise ValueError(f"Missing Qt Core compiler flag: {flag}")
-    run("cmake", "--build", build, "--parallel", "4")
+    try:
+        compile_qt(build)
+    finally:
+        sizes = report_sizes(build)
     run("cmake", "--install", build)
+    programs = verify_tools(sdk, plan["modules"])
     # Release build trees can be larger than the entire installed SDK.
     # Keep them for diagnosis until the install succeeds.
-    if build.resolve() == Path("C:/b") and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted":
+    if build.resolve() in (Path("C:/b"), Path(ROOT.anchor) / "b") and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted":
         shutil.rmtree(build)
     for module in plan["modules"]:
         folder = src / module / "LICENSES"
         if folder.exists():
             shutil.copytree(folder, sdk / "licenses" / module, dirs_exist_ok=True)
-    info = dict(**plan, target=target, installed=installed["info"], configure=args, flags=flags,
+    info = dict(**plan, target=target, installed=installed["info"], configure=args, flags=flags + options,
+                patches=patches, programs=programs, build_bytes_by_extension=sizes,
                 cmake=capture("cmake", "--version").splitlines()[0], ninja=capture("ninja", "--version"))
     info["tools"] = installed["tools"]
     save(sdk / "build-info.json", info)
@@ -119,15 +185,23 @@ def qt(plan, target, installed):
         *flags, f"-DCMAKE_PREFIX_PATH={test.as_posix()}", f"-DPROFILE={plan['profile']}")
     run("cmake", "--build", test / "app", "--verbose")
     exe = test / "app/smoke.exe"
-    run(exe)
     if target == "msvc":
         imports = capture("dumpbin", "/dependents", exe)
     elif target == "mingw-gcc":
         imports = capture("objdump", "-p", exe)
     else:
         imports = capture("llvm-objdump", "-p", exe)
+    print("smoke.exe imports:", sorted(set(re.findall(r"[\w.+-]+\.dll\b", imports, re.I))), flush=True)
     if re.search(r"(Qt6\w+|libgcc\S*|libstdc\+\+\S*|libwinpthread\S*|libc\+\+|msvcp14\w*|vcruntime14\w*)\.dll", imports, re.I):
         raise ValueError("Unexpected dynamic dependency:\n" + imports)
+    # Do not pick up unrelated DLLs from the runner's developer tools.
+    windows = Path(os.environ["SystemRoot"])
+    env = dict(os.environ, PATH=os.pathsep.join(map(str, [windows / "System32", windows])))
+    try:
+        run(exe, cwd=exe.parent, env=env)
+    except subprocess.CalledProcessError as exc:
+        print(f"smoke.exe exit: 0x{exc.returncode & 0xffffffff:08X}\n{imports}", flush=True)
+        raise
     if not (DIST / (name + ".002")).exists():
         archive.rename(DIST / name)
     return info
