@@ -31,5 +31,6 @@ jobs:
       attestations: write
     with:
       package: qt
+      product: Qt SDK
       options: ${{ toJSON(inputs) }}
       publish: ${{ inputs.publish }}

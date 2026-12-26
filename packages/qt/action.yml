@@ -1,0 +1,13 @@
+name: Build and verify Qt SDK
+description: Restore shared host tools, build the static SDK and test a relocated installation.
+runs:
+  using: composite
+  steps:
+    - name: Download Qt host tools
+      uses: actions/download-artifact@v4
+      with:
+        name: qt-host
+        path: ${{ env.AB_ROOT }}/share
+    - name: Build, package and test Qt
+      shell: pwsh
+      run: python scripts/build.py

@@ -20,6 +20,7 @@ jobs:
       attestations: write
     with:
       package: skiasharp
+      product: SkiaSharp packages
       options: ${{ github.event_name == 'schedule' && '{}' || toJSON(inputs) }}
       publish: ${{ github.event_name == 'schedule' || inputs.publish }}
     secrets:

@@ -67,7 +67,8 @@ Release 标签为 qt/vX.Y.Z-rN，每次发布自增。重新使用同一 Qt 版�
 
 ## 维护
 
-- 入口位于 .github/workflows。_build.yml 复用解析、安装、矩阵、验证与归档，release.yml 汇总发布。
+- 入口位于 `.github/workflows`，通过 `package` 选择软件包，通过 `product` 设置构建步骤的显示名称。`_build.yml` 负责版本解析、构建矩阵、工具链安装和归档，`release.yml` 汇总发布。
+- 每个包用 `packages/<name>/action.yml` 定义构建与验证步骤。公共工作流只把选中的清单复制到 `out/package-action` 后调用。引用仓库内的辅助脚本或 Action 时使用相对仓库根目录的路径。
 - 新增 CMake 软件包时可复用 Windows 预设。需要 vcpkg 时由包提供自己的 manifest 和 triplet。SkiaSharp 继续使用 Nushell 与 GN。
 - `packages/<name>/package.toml` 声明支持的目标。添加新软件包时补充源码解析、构建和验证逻辑，并加入 release.py 的可信入口列表。
 - toolchains/registry.toml 定义源及文件匹配规则。scripts/resolve.py 负责版本选择，scripts/install.py 面向干净的 Windows 托管 Runner。

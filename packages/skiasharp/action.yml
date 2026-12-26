@@ -1,0 +1,12 @@
+name: Build and verify SkiaSharp packages
+description: Prepare native dependencies, build SkiaSharp and verify the archives and NuGet package.
+runs:
+  using: composite
+  steps:
+    - name: Prepare SkiaSharp dependencies
+      uses: ./.github/actions/skia-setup
+    - name: Build SkiaSharp and HarfBuzzSharp
+      uses: ./.github/actions/skia-build
+    - name: Verify native archives and NuGet package
+      shell: pwsh
+      run: python scripts/build.py

@@ -3,6 +3,7 @@ on:
   workflow_call:
     inputs:
       package: {type: string, required: true}
+      product: {type: string, required: true}
       options: {type: string, required: true}
       publish: {type: boolean, required: true}
     secrets:
@@ -36,6 +37,7 @@ jobs:
           overwrite: true
 
   host:
+    name: Prepare host tools
     needs: resolve
     if: inputs.package == 'qt' && needs.resolve.outputs.build == 'true'
     runs-on: windows-2025-vs2026
@@ -64,7 +66,7 @@ jobs:
     needs: [resolve, host]
     if: >-
       always() && !cancelled() && needs.resolve.outputs.build == 'true' &&
-      (inputs.package == 'skiasharp' || needs.host.result == 'success')
+      (inputs.package != 'qt' || needs.host.result == 'success')
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
@@ -82,20 +84,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - if: inputs.package == 'qt'
-        run: python scripts/workspace.py
-      - if: inputs.package == 'qt'
-        uses: actions/download-artifact@v4
-        with:
-          name: qt-host
-          path: ${{ env.AB_ROOT }}/share
-      - run: python scripts/install.py
-      - if: inputs.package == 'skiasharp'
-        uses: ./.github/actions/skia-setup
-      - if: inputs.package == 'skiasharp'
-        uses: ./.github/actions/skia-build
-      - name: Build and verify SDK or validate SkiaSharp packages
-        run: python scripts/build.py
+      - name: Prepare workspace for ${{ inputs.product }}
+        env:
+          PACKAGE: ${{ inputs.package }}
+        # Local action paths in uses must be literal. Stage only the selected manifest.
+        run: |
+          New-Item -ItemType Directory -Path out/package-action | Out-Null
+          Copy-Item -LiteralPath "packages/$env:PACKAGE/action.yml" -Destination out/package-action/
+          if ($env:PACKAGE -eq 'qt') { python scripts/workspace.py }
+      - name: Install ${{ matrix.target }} toolchain
+        run: python scripts/install.py
+      - name: Build and verify ${{ inputs.product }}
+        uses: ./out/package-action
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-${{ matrix.target }}
