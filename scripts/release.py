@@ -86,12 +86,14 @@ def prepare():
                       "exactly matching build tools, including minor updates. Use lld-link for clang-cl.", ""]
     for r in reports:
         lines += ["### " + r["target"]]
+        if "-Wa,-mbig-obj" in r.get("flags", []):
+            lines += ["Compile all GCC LTO inputs with `-Wa,-mbig-obj`, including generated sources."]
         for key, value in r["installed"].items():
             lines.append(f"- {key}: {value}")
         if "flags" in r:
             lines += ["", " ".join(f"\x60{flag}\x60" for flag in r["flags"])]
         if r.get("verification", {}).get("gcc_comdat_workaround"):
-            lines += ["", "The GCC smoke link required `-Wl,--allow-multiple-definition` for QComObject COMDAT duplicates."]
+            lines += ["", "The GCC smoke link required `-Wl,--allow-multiple-definition` for Qt COMDAT duplicates."]
     lines += ["", "### Toolchain downloads"]
     for name, spec in tools.items():
         lines.append(f"- [{name} {spec['version']}]({spec['url']})")

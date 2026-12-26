@@ -87,6 +87,7 @@ def preset_env(work, plan, target):
     static = plan["runtime"] == "static"
     microsoft = target in ("msvc", "clang-cl")
     return dict(os.environ, AB_ROOT=work.as_posix(), AB_PROFILE=plan["profile"],
+                AB_PRESETS_DIR=(ROOT / "cmake/presets").as_posix(),
                 AB_VERSION=plan["version"], AB_LTO="ON" if plan["lto"] else "OFF",
                 AB_CRT_SUFFIX="" if static else "DLL",
                 AB_STATIC_CRT="ON" if microsoft and static else "OFF",
@@ -113,6 +114,10 @@ def verify_flags(build, target, plan):
         if "-O3" not in flags:
             raise ValueError(f"Expected -O3 in {core}")
         result.append("-O3")
+        if target == "mingw-gcc" and plan["lto"]:
+            if "-Wa,-mbig-obj" not in flags:
+                raise ValueError(f"Expected BigObj in {core}")
+            result.append("-Wa,-mbig-obj")
     return result
 
 
@@ -129,8 +134,21 @@ def check_origins(work):
 
 
 def known_gcc_duplicates(output):
+    if "COFF object format mismatch" in output:
+        return False
     errors = [line for line in output.splitlines() if "multiple definition" in line]
-    return bool(errors) and all(re.search(r"QComObject.*(Release|AddRef)", line) for line in errors)
+    for line in errors:
+        sections = re.findall(r"\(symbol from plugin\):\(\.gnu\.linkonce\.t\.([^\[)]+)", line)
+        if len(sections) != 2 or sections[0] != sections[1]:
+            return False
+        if not re.search(
+            r"multiple definition of `(?:non-virtual thunk to )?"
+            r"(?:QComObject<[^']+>::(?:Release|AddRef)|QAccessibleLineEdit::~QAccessibleLineEdit"
+            r"|QQuickPopupWindow::~QQuickPopupWindow|QQmlPrivate::QQmlElement<QQuickWindowQmlImpl>::~QQmlElement)"
+            r"\(\)'", line
+        ):
+            return False
+    return bool(errors)
 
 
 def verify_consumer(work, plan, target, env):
@@ -141,13 +159,16 @@ def verify_consumer(work, plan, target, env):
     cmd = ["cmake", "--build", app, "--verbose"]
     workaround = False
     if target == "mingw-gcc" and plan["lto"]:
+        for entry in json.loads((app / "compile_commands.json").read_bytes()):
+            if "-Wa,-mbig-obj" not in entry["command"].split():
+                raise ValueError(f"Missing GCC LTO BigObj option for {entry['file']}")
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace", env=env)
         print(result.stdout, flush=True)
         if result.returncode:
             if not known_gcc_duplicates(result.stdout):
                 result.check_returncode()
-            print("::warning::Retrying GCC smoke link for QComObject COMDAT duplicates")
+            print("::warning::Retrying GCC smoke link for known Qt COMDAT duplicates")
             run("cmake", "-S", project, "-B", app, "-DQT_GCC_COMDAT_WORKAROUND=ON", env=env)
             run(*cmd, env=env)
             workaround = True

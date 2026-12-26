@@ -39,9 +39,11 @@ MSVC 的 AVX2 选项与 x86-64-v3 定义有差异。下游使用 LTO 时应匹�
 2. `host` 读取 Qt 官方 Windows 在线安装器索引，校验索引及各组件的 SHA-256，用同版本动态 Qt 提供 moc、uic、rcc 等工具。essentials 还需要 Qt Declarative、Shader Tools、SVG 和 Qt Tools。四个编译器共享同一份 `qt-host` 临时 Artifact，保留一天。过期后需重跑准备任务。Release 只读取 plan 和 sdk-*，无需该临时文件。
 3. [Windows 预设](cmake/presets/windows.json)定义编译器、指令集和 IPO。[Qt 预设](packages/qt/CMakePresets.json)定义目标 SDK 和消费端配置。启用 LTO 时由 CMake 管理 IPO，保留 Qt Quick 的 MSVC 例外。仅 MSVC 关闭 PCH。MinGW 使用 -O3，LLVM-MinGW 使用 LLD。
 4. [补丁目录](packages/qt/patches/6.12.1)按 Qt 版本组织。0005 和 0007 排除工具、应用及对应安装链接。MSVC LTO 构建 Shader Tools 时用 0002 关闭 glslang 单个源文件的 LTO。GCC LTO 用 0003 防止 AVX 汇编宏重复定义。其他版本优先使用同名版本目录，缺少时尝试 6.12.1 补丁，无法干净应用即失败。6.5 是输入下限，实际可用性取决于官方工具包和补丁兼容性。
-5. 安装后拒绝含 EXE 或 DLL 的目标 SDK。打包后移走原安装目录，解压到新目录，检查各模块和工具的实际路径，编译运行[消费端示例](packages/qt/tests/CMakeLists.txt)，验证 GUI、SQLite、Schannel 和可选 QML，并检查 DLL 依赖。只有 GCC LTO 消费端遇到已知 QComObject AddRef/Release 重复定义时才尝试用 `-Wl,--allow-multiple-definition` 重链。结果记录在 manifest.json。
+5. 安装后拒绝含 EXE 或 DLL 的目标 SDK。打包后移走原安装目录，解压到新目录，检查各模块和工具的实际路径，编译运行[消费端示例](packages/qt/tests/CMakeLists.txt)，验证 GUI、SQLite、Schannel 和可选 QML，并检查 DLL 依赖。只有 GCC LTO 消费端的重复定义全部匹配已知 Qt 符号且冲突双方的 `.gnu.linkonce` 节名一致时，才尝试用 `-Wl,--allow-multiple-definition` 重链。结果记录在 manifest.json。
 
 ### 使用静态 SDK
+
+使用 MinGW GCC 的 LTO 包时，所有参与 LTO 的 C/C++ 对象必须统一使用 BigObj。请在创建目标前设置 `add_compile_options(-Wa,-mbig-obj)`，覆盖应用、静态依赖和自动生成的 moc、QML 源文件。切换后请清理旧对象并重新编译。
 
 下载全部分卷并解压 .7z.001，单卷直接解压 .7z。单独安装与 SDK 同版本的官方动态 Qt（6.12.1 使用 msvc2022_64，包含所需工具组件）。构建时只让 CMake 从静态 SDK 查找目标库，动态 Qt 仅提供本机运行的工具。以默认静态 CRT 的 MSVC base 包为例，在匹配的 VS 开发环境中运行以下 PowerShell 命令。
 

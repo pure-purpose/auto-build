@@ -64,6 +64,7 @@
       "cacheVariables": {
         "CMAKE_C_COMPILER": "gcc",
         "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_PROJECT_INCLUDE": "$env{AB_PRESETS_DIR}/mingw-gcc.cmake",
         "CMAKE_AR": "gcc-ar",
         "CMAKE_RANLIB": "gcc-ranlib"
       }
