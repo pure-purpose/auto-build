@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from common import capture, run, save, sha
+from diagnostics.report import aggregate, read
 
 OUT = Path("release")
 
@@ -22,8 +23,12 @@ def validate_run(meta, branch, current):
 
 def collect(plan, folder):
     tools, reports = {}, []
+    summaries = {}
     for target in plan["targets"]:
         directory = folder / f"sdk-{target}"
+        summary = read(directory / "summary.json")
+        if summary and summary.get("target") == target and summary.get("run") == plan["run"]:
+            summaries[target] = summary
         report = json.loads((directory / f"{target}.json").read_text())
         for key in plan.keys() - {"tools"}:
             if report[key] != plan[key]:
@@ -52,6 +57,8 @@ def collect(plan, folder):
             raise ValueError("Inconsistent Qt host tool archives")
     save(OUT / "toolchains.lock.json", {"tools": tools})
     save(OUT / "manifest.json", reports)
+    if summaries:
+        aggregate(plan, summaries, OUT)
     sums = "".join(f"{sha(f)}  {f.name}\n" for f in sorted(OUT.iterdir()))
     (OUT / "SHA256SUMS").write_text(sums)
     return reports, tools
@@ -93,7 +100,7 @@ def prepare():
         if "flags" in r:
             lines += ["", " ".join(f"\x60{flag}\x60" for flag in r["flags"])]
         if r.get("verification", {}).get("gcc_comdat_workaround"):
-            lines += ["", "The GCC smoke link required `-Wl,--allow-multiple-definition` for Qt COMDAT duplicates."]
+            lines += ["", "The GCC smoke link used `-Wl,--allow-multiple-definition` for the COMDAT workaround."]
     lines += ["", "### Toolchain downloads"]
     for name, spec in tools.items():
         lines.append(f"- [{name} {spec['version']}]({spec['url']})")

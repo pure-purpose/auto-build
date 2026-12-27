@@ -35,11 +35,23 @@ MSVC 的 AVX2 选项与 x86-64-v3 定义有差异。下游使用 LTO 时应匹�
 
 ### 构建流程
 
-1. `resolve` 固定源码 ZIP、SHA-256、模块及工具链。每个 Runner 独立下载和选择性解压，避免上传和再解压多 GB 的源码树。工具链、临时文件、源码、构建树、安装目录和归档共用一个新目录，优先选系统、工作区和 Runner 临时目录所在卷中可用空间最多的卷。构建和安装目录尝试启用 NTFS 压缩。
+1. `resolve` 固定源码 ZIP、SHA-256、模块及工具链。每个 Runner 独立下载和选择性解压，避免上传和再解压多 GB 的源码树。工具链、临时文件、源码、构建树、安装目录和归档共用一个新目录，优先选系统、工作区和 Runner 临时目录所在卷中可用空间最多的卷。
 2. `host` 读取 Qt 官方 Windows 在线安装器索引，校验索引及各组件的 SHA-256，用同版本动态 Qt 提供 moc、uic、rcc 等工具。essentials 还需要 Qt Declarative、Shader Tools、SVG 和 Qt Tools。四个编译器共享同一份 `qt-host` 临时 Artifact，保留一天。过期后需重跑准备任务。Release 只读取 plan 和 sdk-*，无需该临时文件。
 3. [Windows 预设](cmake/presets/windows.json)定义编译器、指令集和 IPO。[Qt 预设](packages/qt/CMakePresets.json)定义目标 SDK 和消费端配置。启用 LTO 时由 CMake 管理 IPO，保留 Qt Quick 的 MSVC 例外。仅 MSVC 关闭 PCH。MinGW 使用 -O3，LLVM-MinGW 使用 LLD。
 4. [补丁目录](packages/qt/patches/6.12.1)按 Qt 版本组织。0005 和 0007 排除工具、应用及对应安装链接。MSVC LTO 构建 Shader Tools 时用 0002 关闭 glslang 单个源文件的 LTO。GCC LTO 用 0003 防止 AVX 汇编宏重复定义。其他版本优先使用同名版本目录，缺少时尝试 6.12.1 补丁，无法干净应用即失败。6.5 是输入下限，实际可用性取决于官方工具包和补丁兼容性。
-5. 安装后拒绝含 EXE 或 DLL 的目标 SDK。打包后移走原安装目录，解压到新目录，检查各模块和工具的实际路径，编译运行[消费端示例](packages/qt/tests/CMakeLists.txt)，验证 GUI、SQLite、Schannel 和可选 QML，并检查 DLL 依赖。只有 GCC LTO 消费端的重复定义全部匹配已知 Qt 符号且冲突双方的 `.gnu.linkonce` 节名一致时，才尝试用 `-Wl,--allow-multiple-definition` 重链。结果记录在 manifest.json。
+5. 安装后拒绝含 EXE 或 DLL 的目标 SDK。打包后移走原安装目录，解压到新目录，检查各模块和工具的实际路径，编译运行[消费端示例](packages/qt/tests/CMakeLists.txt)，验证 GUI、SQLite、Schannel 和可选 QML，并检查 DLL 依赖。
+
+### Qt 性能实验
+
+| 手动参数 | 默认 `auto` | 对照选项 |
+|---|---|---|
+| `ntfs` | 解压源码后可用空间低于 96 GiB 时仅压缩构建目录 | `on` 压缩构建、安装和验证目录，`off` 全部关闭 |
+| `parallel` | 预留 2 GiB 可用物理内存，每个任务预算 3 GiB，上限为逻辑处理器数 | 2、4、6、8 |
+| `archive` | MSVC LTO 用 7-Zip `-mx1`，其他用 `-mx5` | 1、3、5 或 `compare` |
+
+`archive=compare` 对同一份 SDK 分别压缩、解压三个等级，最后测试并保留自动选择的等级。额外两轮计入总时长，报告中的 Pack 仅指保留的归档。建议对照时固定版本、工具链、模块和其他参数，每次只改变一个变量。原构建参数为 `ntfs=on`、`parallel=4`、`archive=5`。
+
+GCC LTO 会先编译并运行[多重继承测试](packages/qt/tests/gcc-probe)。复现已知析构函数冲突且兼容链接通过时，提前给消费端验证程序加 `-Wl,--allow-multiple-definition`。该选项会放宽整个验证程序的重复定义检查，可能掩盖其他冲突，不写入 SDK。预检正常时仍严格链接，仅对已知 Qt 符号和相同的 `.gnu.linkonce` 节名重试。检查 `settings.json` 中的 `gcc_probe` 及 `summary.json` 中的 `retry_count` 可区分两种路径。
 
 ### 使用静态 SDK
 
@@ -64,6 +76,18 @@ Release 标签为 qt/vX.Y.Z-rN，每次发布自增。重新使用同一 Qt 版�
 ## SkiaSharp
 
 保留 2ndLAB.SkiaSharp.Static 和 buildTransitive NativeAOT 集成，输出两个 7z 及一个 nupkg。手动输入上游版本时省略 v，留空获取最新稳定版。标签为 skiasharp/vX.Y.Z。SkiaSharp 3 搭配 Avalonia 12，[应用示例](https://github.com/peaceshi/Avalonia-NativeAOT-SingleFile)。
+
+## 构建诊断
+
+Qt 和 SkiaSharp 都在 Actions Summary 展示单目标报告和跨目标对比。总时长从工具链准备开始，到产物校验结束，不含排队、共享 Host Tools 准备和上传。失败时尽量保留已采集的数据，矩阵报告将缺少报告的目标标为 missing。
+
+每个 `diagnostics-<target>` Artifact 包含以下数据，具体文件随阶段和构建类型而变。
+
+- `environment.json` 和 `settings.json` 记录机器、工具版本和实际配置。
+- `resources.csv` 每约 10 秒采样一次，覆盖机器 CPU、物理内存、提交量、分页、构建卷 I/O 和相关进程数量及工作集。`resources.json` 提供汇总。短阶段可能没有采样点，机器指标也包含其他进程。
+- `timings.json` 记录阶段起止、状态、磁盘变化和阶段资源统计。`ninja-stats.json` 按成功完成的 Ninja 任务分析编译、PCH、归档、链接、并发及慢任务。并行任务的累计时间可以超过实际经过时间，失败链接耗时参考阶段记录。
+- `artifact-sizes.json` 记录文件分布、逻辑大小及 Windows 报告的压缩后大小。`archive-benchmark.json` 记录压缩比、分卷数和吞吐量。`verification.json` 记录 Qt 下游 EXE 大小、依赖和兼容选项。
+- `summary.json` 和 `report.md` 为单目标摘要。矩阵生成 `build-report` Artifact。发布时从 SDK Artifact 的摘要重新生成 `build-report.json` 和 `build-report.md`，详细采样数据仅保存在 Actions。
 
 ## 维护
 

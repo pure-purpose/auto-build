@@ -69,6 +69,8 @@ runs:
 
         msbuild -m -t:rebuild -p:($msbuild_props)
 
+    - shell: pwsh
+      run: python scripts/diagnose.py compress
     - name: Package libSkiaSharp
       shell: nu {0}
       working-directory: ${{env.BuildDir}}

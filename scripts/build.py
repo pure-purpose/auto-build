@@ -5,13 +5,15 @@ import shutil
 import subprocess
 import time
 import zipfile
-from collections import Counter
 from pathlib import Path
 
 from common import ROOT, capture, run, save, sha
 from install import download
 from qt_source import prepare_sources
 from qt_host import restore
+from diagnostics import mark, record, ninja
+from diagnostics.artifacts import inventory
+from qt_performance import archive_sdk, configure_storage, gcc_probe, jobs
 
 DIST = Path(os.environ.get("AB_DIST", ROOT / "dist"))
 
@@ -47,31 +49,21 @@ def extract_qt(archive, src, modules):
 
 
 def report_sizes(build):
-    sizes = Counter()
-    libraries = []
-    for folder, _, files in os.walk(build):
-        for name in files:
-            path = Path(folder) / name
-            ext = path.suffix.lower()
-            if ext not in {".obj", ".lib", ".a", ".pch", ".gch", ".pdb", ".exe"}:
-                continue
-            try:
-                size = path.stat().st_size
-            except OSError:
-                continue
-            sizes[ext] += size
-            if ext in (".lib", ".a"):
-                libraries.append((size, path))
+    data = inventory(build)
+    record("artifact-sizes", "build", data)
+    record("ninja-stats", "build", ninja.inspect(build))
+    sizes = {k: v["bytes"] for k, v in data["extensions"].items()
+             if k in {".obj", ".lib", ".a", ".pch", ".gch", ".pdb", ".exe"}}
     print("Logical build sizes (before NTFS compression):", flush=True)
-    for ext, size in sizes.most_common():
+    for ext, size in sizes.items():
         print(f"{ext}: {size/2**20:.1f} MiB")
-    for size, path in sorted(libraries, reverse=True)[:10]:
+    for size, path in data["largest"].get("libraries", [])[:10]:
         print(f"{path}: {size/2**20:.1f} MiB")
     return dict(sizes)
 
 
-def compile_qt(build, env):
-    args = ["cmake", "--build", build, "--parallel", "4"]
+def compile_qt(build, env, parallel):
+    args = ["cmake", "--build", build, "--parallel", str(parallel)]
     with subprocess.Popen(args, env=env) as proc:
         while proc.poll() is None:
             print(f"Build disk {build.drive}: {shutil.disk_usage(build).free/2**30:.1f} GiB free", flush=True)
@@ -151,17 +143,20 @@ def known_gcc_duplicates(output):
     return bool(errors)
 
 
-def verify_consumer(work, plan, target, env):
+def verify_consumer(work, plan, target, env, workaround):
     project = ROOT / "packages/qt/tests"
     app = work / "app"
-    run("cmake", "--preset", "test-" + target, cwd=project, env=env)
+    mark("consumer.configure")
+    options = ["-DQT_GCC_COMDAT_WORKAROUND=ON"] if workaround else []
+    run("cmake", "--preset", "test-" + target, *options, cwd=project, env=env)
     check_origins(work)
     cmd = ["cmake", "--build", app, "--verbose"]
-    workaround = False
+    mark("consumer.build")
     if target == "mingw-gcc" and plan["lto"]:
         for entry in json.loads((app / "compile_commands.json").read_bytes()):
             if "-Wa,-mbig-obj" not in entry["command"].split():
                 raise ValueError(f"Missing GCC LTO BigObj option for {entry['file']}")
+    if target == "mingw-gcc" and plan["lto"] and not workaround:
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace", env=env)
         print(result.stdout, flush=True)
@@ -169,11 +164,17 @@ def verify_consumer(work, plan, target, env):
             if not known_gcc_duplicates(result.stdout):
                 result.check_returncode()
             print("::warning::Retrying GCC smoke link for known Qt COMDAT duplicates")
+            mark("consumer.retry")
+            log = app / ".ninja_log"
+            if log.is_file():
+                record("ninja-stats", "first_attempt", ninja.inspect(app))
+                record("ninja-stats", "retry_offset", log.stat().st_size)
             run("cmake", "-S", project, "-B", app, "-DQT_GCC_COMDAT_WORKAROUND=ON", env=env)
             run(*cmd, env=env)
             workaround = True
     else:
         run(*cmd, env=env)
+    mark("consumer.imports")
     exe = app / "smoke.exe"
     if target == "msvc":
         imports = capture("dumpbin", "/dependents", exe)
@@ -189,37 +190,48 @@ def verify_consumer(work, plan, target, env):
     paths = [windows / "System32", windows]
     if not static and target in ("mingw-gcc", "llvm-mingw"):
         paths.append(Path(shutil.which("g++" if target == "mingw-gcc" else "clang++")).parent)
+    mark("consumer.execute")
     run(exe, cwd=app, env=dict(os.environ, PATH=os.pathsep.join(map(str, paths))))
-    return dict(imports=dlls, gcc_comdat_workaround=workaround)
+    verification = dict(imports=dlls, gcc_comdat_workaround=workaround, exe_bytes=exe.stat().st_size)
+    for key, value in verification.items():
+        record("verification", key, value)
+    return verification
 
 
 def qt(plan, target, installed):
     work = Path(os.environ["AB_ROOT"])
     src, build, sdk, test = (work / name for name in ("src", "b", "sdk", "verify"))
+    workaround = target == "mingw-gcc" and plan["lto"] and gcc_probe(work)
+    mark("host.verify")
     host = restore(work, plan)
     archive = work / plan["source"]["url"].split("/")[-1]
-    download(plan["source"], archive)
+    download(plan["source"], archive, "source")
+    mark("source.extract")
     extract_qt(archive, src, plan["modules"])
     archive.unlink()
+    mark("source.patch")
     patches = prepare_sources(src, plan, target)
-    for folder in (build, sdk, test):
-        folder.mkdir()
-        if subprocess.run(["compact.exe", "/C", "/Q", folder]).returncode:
-            print(f"::warning::Compression unavailable on {folder}")
+    configure_storage(work, plan["ntfs"])
+    parallel = jobs(plan["parallel"])
+    record("settings", "parallel", parallel)
+    mark("configure")
     preset = "qt-" + target
     env = preset_env(work, plan, target)
     save(src / "CMakeUserPresets.json", dict(version=8, include=[
         (ROOT / "packages/qt/CMakePresets.json").as_posix()]))
     run("cmake", "--preset", preset, cwd=src, env=env)
     flags = verify_flags(build, target, plan)
-    try:
-        compile_qt(build, env)
-    finally:
-        sizes = report_sizes(build)
+    record("settings", "flags", flags)
+    mark("compile")
+    compile_qt(build, env, parallel)
+    mark("build.inventory")
+    sizes = report_sizes(build)
+    mark("install")
     run("cmake", "--install", build, env=env)
     programs = [p.relative_to(sdk).as_posix() for p in sdk.rglob("*") if p.suffix.lower() in (".exe", ".dll")]
     if programs:
         raise ValueError(f"Unexpected executables or dynamic libraries in target SDK: {programs}")
+    mark("cleanup")
     if os.getenv("RUNNER_ENVIRONMENT") == "github-hosted" and build.resolve() == work.resolve() / "b":
         shutil.rmtree(build)
     for module in plan["modules"]:
@@ -238,13 +250,8 @@ def qt(plan, target, installed):
     name = (f"qt-{plan['version']}-{plan['profile']}-win-x64-{isa}-{target}-{version}"
             f"-static-{plan['runtime']}-crt-{opt}.7z")
     archive = DIST / name
-    run("7z", "a", "-mx5", "-v1900m", archive, ".", cwd=sdk)
-    archive = Path(str(archive) + ".001")
-    sdk.rename(work / "original-sdk")
-    run("7z", "x", archive, f"-o{test}")
-    info["verification"] = verify_consumer(work, plan, target, env)
-    if not (DIST / (name + ".002")).exists():
-        archive.rename(DIST / name)
+    archive_sdk(sdk, archive, test, plan["archive"], target == "msvc" and plan["lto"])
+    info["verification"] = verify_consumer(work, plan, target, env, workaround)
     return info
 
 
@@ -269,5 +276,6 @@ if __name__ == "__main__":
     DIST.mkdir()
     info = {"qt": qt, "skiasharp": skiasharp}[plan["package"]](plan, target, installed)
     info["tools"] = installed["tools"]
+    mark("checksum")
     info["assets"] = {p.name: sha(p) for p in DIST.iterdir()}
     save(DIST / f"{target}.json", info)

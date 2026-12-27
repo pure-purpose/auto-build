@@ -7,16 +7,21 @@ import subprocess
 from pathlib import Path
 
 from common import capture, run, save, sha
+from diagnostics import mark
 
 TC = Path(os.getenv("AB_ROOT", "C:/")) / "tc"
 
 
-def download(spec, path):
+def download(spec, path, phase="toolchain"):
+    mark(phase + ".download")
     run("curl.exe", "-fL", "--retry", "3", "-o", path, spec["url"])
+    mark(phase + ".verify")
     digest = sha(path)
     if spec["sha256"] and spec["sha256"] != digest:
         raise ValueError(f"Digest mismatch for {path}")
     spec["sha256"] = digest
+    if phase == "toolchain":
+        mark("toolchain.install")
 
 
 def linker_version(link):

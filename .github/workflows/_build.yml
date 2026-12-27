@@ -74,6 +74,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       PYTHONUTF8: '1'
+      AB_DIAGNOSTICS: '1'
     steps:
       - uses: actions/checkout@v5
         with:
@@ -92,16 +93,56 @@ jobs:
           New-Item -ItemType Directory -Path out/package-action | Out-Null
           Copy-Item -LiteralPath "packages/$env:PACKAGE/action.yml" -Destination out/package-action/
           if ($env:PACKAGE -eq 'qt') { python scripts/workspace.py }
+      - name: Start performance monitoring
+        continue-on-error: true
+        run: |
+          python scripts/diagnose.py toolchain.install
+          Start-Process -FilePath pwsh -ArgumentList '-NoProfile','-File','scripts/diagnostics/monitor.ps1' -WindowStyle Hidden
       - name: Install ${{ matrix.target }} toolchain
         run: python scripts/install.py
       - name: Build and verify ${{ inputs.product }}
         uses: ./out/package-action
+      - name: Summarize performance
+        if: always()
+        continue-on-error: true
+        run: python scripts/diagnose.py finish ${{ job.status }}
+      - name: Upload diagnostics
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics-${{ matrix.target }}
+          path: out/diagnostics/
+          overwrite: true
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-${{ matrix.target }}
           path: ${{ env.AB_DIST || 'dist' }}
           compression-level: 0
           if-no-files-found: error
+          overwrite: true
+
+  report:
+    name: Compare build performance
+    needs: [resolve, build]
+    if: ${{ !cancelled() && needs.resolve.outputs.build == 'true' && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: diagnostics-*
+          path: incoming
+      - run: python3 scripts/diagnose.py matrix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-report
+          path: build-report/
           overwrite: true
 
   publish:

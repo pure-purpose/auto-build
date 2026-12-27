@@ -114,6 +114,12 @@ def plan(package, opts):
             raise ValueError(runtime)
         result.update(profile=profile, modules=cfg["profiles"][profile], lto=opts.get("lto", True),
                       runtime=runtime)
+        for key, choices in {"ntfs": ("auto", "on", "off"), "parallel": ("auto", "2", "4", "6", "8"),
+                             "archive": ("auto", "1", "3", "5", "compare")}.items():
+            value = opts.get(key, "auto")
+            if value not in choices:
+                raise ValueError(key)
+            result[key] = value
     return result
 
 

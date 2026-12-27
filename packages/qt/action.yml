@@ -3,6 +3,8 @@ description: Restore shared host tools, build the static SDK and test a relocate
 runs:
   using: composite
   steps:
+    - shell: pwsh
+      run: python scripts/diagnose.py host.download
     - name: Download Qt host tools
       uses: actions/download-artifact@v4
       with:

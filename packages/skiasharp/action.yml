@@ -3,10 +3,16 @@ description: Prepare native dependencies, build SkiaSharp and verify the archive
 runs:
   using: composite
   steps:
+    - shell: pwsh
+      run: python scripts/diagnose.py dependencies
     - name: Prepare SkiaSharp dependencies
       uses: ./.github/actions/skia-setup
+    - shell: pwsh
+      run: python scripts/diagnose.py compile
     - name: Build SkiaSharp and HarfBuzzSharp
       uses: ./.github/actions/skia-build
     - name: Verify native archives and NuGet package
       shell: pwsh
-      run: python scripts/build.py
+      run: |
+        python scripts/diagnose.py verification
+        python scripts/build.py

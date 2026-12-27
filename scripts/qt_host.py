@@ -7,6 +7,7 @@ from pathlib import Path
 
 from common import capture, run, save, sha
 from install import download
+from diagnostics import mark
 
 REPO = "https://download.qt.io/online/qtsdkrepository/windows_x86/desktop"
 
@@ -101,6 +102,7 @@ def restore(work, plan):
     bundle = share / "host.7z"
     if meta["version"] != plan["version"] or sha(bundle) != meta["sha256"]:
         raise ValueError("Unexpected host archive")
+    mark("host.extract")
     run("7z", "x", "-y", bundle, f"-o{work / 'host'}")
     check(work / "host", plan)
     bundle.unlink()
