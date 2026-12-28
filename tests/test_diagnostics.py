@@ -11,11 +11,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from common import save
 from diagnostics import artifacts, ninja, report
 import qt_performance as qt
+import build
 import release
 import resolve
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_pch_selection(self):
+        plan = dict(profile="essentials", runtime="static", version="6.12.1", lto=True, modules=["qtbase"])
+        for target, default, experiment in (("msvc", "ON", "OFF"), ("mingw-gcc", "OFF", "ON"),
+                                            ("llvm-mingw", "OFF", "OFF"), ("clang-cl", "OFF", "OFF")):
+            changed = dict(plan, msvc_pch=True, gcc_pch=False)
+            self.assertEqual(build.preset_env(Path.cwd(), plan, target)["AB_DISABLE_PCH"], default)
+            self.assertEqual(build.preset_env(Path.cwd(), changed, target)["AB_DISABLE_PCH"], experiment)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows PE")
+    def test_pe_measurement(self):
+        sizes = qt.executable_sizes(Path(sys.executable), "msvc")
+        self.assertGreater(sizes["section_bytes"][".text"], 0)
+        self.assertNotIn("stripped_bytes", sizes)
+
+    @patch("qt_performance.shutil.which", side_effect=["C:/tc/mingw32-make.exe", None])
+    @patch("qt_performance.subprocess.run")
+    def test_make_selection(self, run, which):
+        run.return_value.returncode = 0
+        run.return_value.stdout = "GNU Make 4.4"
+        env = {}
+        qt.gcc_link_env(env, 4)
+        self.assertEqual(env["MAKE"], "C:/tc/mingw32-make.exe")
+
     def test_ninja_edges(self):
         rows = ["# ninja log v7", "0\t100\t1\tCMakeFiles/Core.dir/cmake_pch.hxx.gch\ta",
                 "0\t100\t1\talias\ta", "50\t150\t1\tCMakeFiles/Core.dir/main.cpp.obj\tb",

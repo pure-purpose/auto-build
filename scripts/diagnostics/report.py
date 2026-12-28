@@ -51,10 +51,11 @@ def phases(events, rows, status):
 
 
 def table(items):
-    lines = ["| Target | Status | Total s | Build s | Pack s | Smoke link s | SDK MiB | Archive MiB | EXE MiB | Peak RAM MiB |",
-             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    lines = ["| Target | Status | Total s | Build s | Pack s | Smoke link s | SDK MiB | Archive MiB | EXE MiB | Stripped MiB | Peak RAM MiB |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for item in items:
-        keys = ("target", "status", "seconds", "build_s", "pack_s", "link_s", "sdk_mib", "archive_mib", "exe_mib", "peak_ram_mib")
+        keys = ("target", "status", "seconds", "build_s", "pack_s", "link_s", "sdk_mib", "archive_mib",
+                "exe_mib", "stripped_mib", "peak_ram_mib")
         lines.append("| " + " | ".join(str(item[k]) if item.get(k) is not None else "—" for k in keys) + " |")
     return "\n".join(lines)
 
@@ -101,6 +102,9 @@ def finish(out, plan, target, status):
         return round(n / 2**20, 2) if n is not None else None
 
     link = ninja.get("consumer", {}).get("groups", {}).get("link", {}).get("ms")
+    build = ninja.get("build", {})
+    if build:
+        options["pch_tasks"] = build["groups"].get("pch", {}).get("count", 0)
     compile_ms = sum(ninja.get(key, {}).get("groups", {}).get("compile", {}).get("ms", 0)
                      for key in ("first_attempt", "consumer"))
     summary = dict(target=target, run=plan["run"], status=status, seconds=round(sum(p["seconds"] for p in timings), 2),
@@ -111,6 +115,7 @@ def finish(out, plan, target, status):
                    build_s=times.get("compile"), pack_s=times.get("compress"), link_s=link/1000 if link else None,
                    sdk_mib=mib(sizes.get("sdk", {}).get("total", {}).get("bytes")),
                    archive_mib=mib(sizes.get("archive", {}).get("bytes")), exe_mib=mib(verify.get("exe_bytes")),
+                   stripped_mib=mib(verify.get("stripped_bytes")),
                    peak_ram_mib=usage.get("used_mib", {}).get("max"), settings=options, toolchain=installed,
                    retry_count=int("consumer.retry" in times), gcc_comdat_workaround=verify.get("gcc_comdat_workaround"))
     save(out / "summary.json", summary)

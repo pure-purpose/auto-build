@@ -46,10 +46,14 @@ MSVC 的 AVX2 选项与 x86-64-v3 定义有差异。下游使用 LTO 时应匹�
 | 手动参数 | 默认 `auto` | 对照选项 |
 |---|---|---|
 | `ntfs` | 解压源码后可用空间低于 96 GiB 时仅压缩构建目录 | `on` 压缩构建、安装和验证目录，`off` 全部关闭 |
-| `parallel` | 预留 2 GiB 可用物理内存，每个任务预算 3 GiB，上限为逻辑处理器数 | 2、4、6、8 |
+| `parallel` | 预留 2 GiB 可用物理内存，每个任务预算 2 GiB，上限为逻辑处理器数 | 2、4、6、8 |
 | `archive` | MSVC LTO 用 7-Zip `-mx1`，其他用 `-mx5` | 1、3、5 或 `compare` |
 
+`msvc_pch` 和 `gcc_pch` 分别控制 MSVC 和 MinGW GCC 的预编译头，默认值分别为关闭和开启。两种 Clang 沿用原设置。报告中可对照 `pch_requested` 和实际生成的 `pch_tasks`。
+
 `archive=compare` 对同一份 SDK 分别压缩、解压三个等级，最后测试并保留自动选择的等级。额外两轮计入总时长，报告中的 Pack 仅指保留的归档。建议对照时固定版本、工具链、模块和其他参数，每次只改变一个变量。原构建参数为 `ntfs=on`、`parallel=4`、`archive=5`。
+
+GCC LTO 验证程序按编译并发数显式请求 `-flto=N`，优先使用工具链的 `mingw32-make`，其次查找 `make`。诊断记录候选路径、GNU Make 版本和详细链接日志。实际并发度以 `resources.csv` 中的 `lto1.count` 为准。
 
 GCC LTO 会先编译并运行[多重继承测试](packages/qt/tests/gcc-probe)。复现已知析构函数冲突且兼容链接通过时，提前给消费端验证程序加 `-Wl,--allow-multiple-definition`。该选项会放宽整个验证程序的重复定义检查，可能掩盖其他冲突，不写入 SDK。预检正常时仍严格链接，仅对已知 Qt 符号和相同的 `.gnu.linkonce` 节名重试。检查 `settings.json` 中的 `gcc_probe` 及 `summary.json` 中的 `retry_count` 可区分两种路径。
 
@@ -86,7 +90,7 @@ Qt 和 SkiaSharp 都在 Actions Summary 展示单目标报告和跨目标对比�
 - `environment.json` 和 `settings.json` 记录机器、工具版本和实际配置。
 - `resources.csv` 每约 10 秒采样一次，覆盖机器 CPU、物理内存、提交量、分页、构建卷 I/O 和相关进程数量及工作集。`resources.json` 提供汇总。短阶段可能没有采样点，机器指标也包含其他进程。
 - `timings.json` 记录阶段起止、状态、磁盘变化和阶段资源统计。`ninja-stats.json` 按成功完成的 Ninja 任务分析编译、PCH、归档、链接、并发及慢任务。并行任务的累计时间可以超过实际经过时间，失败链接耗时参考阶段记录。
-- `artifact-sizes.json` 记录文件分布、逻辑大小及 Windows 报告的压缩后大小。`archive-benchmark.json` 记录压缩比、分卷数和吞吐量。`verification.json` 记录 Qt 下游 EXE 大小、依赖和兼容选项。
+- `artifact-sizes.json` 记录文件分布、逻辑大小及 Windows 报告的压缩后大小。`archive-benchmark.json` 记录压缩比、分卷数和吞吐量。`verification.json` 记录 Qt 下游 EXE 大小、PE 节原始字节数、COFF 符号记录大小（不含字符串表）、依赖和兼容选项。两种 MinGW 在 strip 可用时额外测量去符号副本，原始文件保持不变。
 - `summary.json` 和 `report.md` 为单目标摘要。矩阵生成 `build-report` Artifact。发布时从 SDK Artifact 的摘要重新生成 `build-report.json` 和 `build-report.md`，详细采样数据仅保存在 Actions。
 
 ## 维护

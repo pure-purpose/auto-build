@@ -19,6 +19,7 @@
       "installDir": "$env{AB_ROOT}/sdk",
       "cacheVariables": {
         "BUILD_SHARED_LIBS": false,
+        "CMAKE_DISABLE_PRECOMPILE_HEADERS": { "type": "BOOL", "value": "$env{AB_DISABLE_PCH}" },
         "QT_BUILD_SUBMODULES": "$env{QT_BUILD_SUBMODULES}",
         "QT_BUILD_EXAMPLES": false,
         "QT_BUILD_TESTS": false,

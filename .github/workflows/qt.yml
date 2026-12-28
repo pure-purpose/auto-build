@@ -24,9 +24,11 @@ on:
         type: choice
         options: [auto, 'off', 'on']
       parallel:
-        description: Compile jobs (auto budgets 3 GiB per job)
+        description: Compile jobs (auto budgets 2 GiB per job)
         type: choice
         options: [auto, '2', '4', '6', '8']
+      msvc_pch: {description: MSVC precompiled headers, type: boolean, default: false}
+      gcc_pch: {description: MinGW GCC precompiled headers, type: boolean, default: true}
       archive:
         description: 7-Zip level (compare tests 1/3/5 on the same SDK)
         type: choice

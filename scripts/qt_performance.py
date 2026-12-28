@@ -3,6 +3,7 @@ import ctypes
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import time
@@ -13,6 +14,32 @@ from diagnostics import mark, record
 from diagnostics.artifacts import inventory
 
 
+def executable_sizes(exe, target):
+    """Measure on-disk PE sections without changing the validated binary."""
+    sections = {}
+    with exe.open("rb") as f:
+        f.seek(0x3c)
+        offset, = struct.unpack("<I", f.read(4))
+        f.seek(offset)
+        signature, _, count, _, symbols, entries, optional, _ = struct.unpack("<4sHHIIIHH", f.read(24))
+        if signature != b"PE\0\0":
+            raise ValueError(f"Invalid PE signature in {exe}")
+        f.seek(optional, 1)
+        for _ in range(count):
+            name, size = struct.unpack("<8s8xI20x", f.read(40))
+            name = name.rstrip(b"\0").decode("ascii", errors="replace")
+            sections[name] = sections.get(name, 0) + size
+    data = dict(section_bytes=sections, coff_symbol_count=entries,
+                coff_symbol_bytes=entries * 18 if symbols else 0)
+    strip = {"mingw-gcc": "strip", "llvm-mingw": "llvm-strip"}.get(target)
+    if strip and shutil.which(strip):
+        with tempfile.TemporaryDirectory(dir=exe.parent) as folder:
+            stripped = Path(folder) / "stripped.exe"
+            if subprocess.run([strip, "--strip-all", "-o", stripped, exe]).returncode == 0:
+                data["stripped_bytes"] = stripped.stat().st_size
+    return data
+
+
 def jobs(setting):
     if setting != "auto":
         return int(setting)
@@ -21,7 +48,24 @@ def jobs(setting):
     mem[0] = ctypes.sizeof(mem)
     if os.name != "nt" or not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)):
         return min(os.cpu_count() or 1, 4)
-    return max(1, min(os.cpu_count() or 1, (mem[2] - 2 * 2**30) // (3 * 2**30)))
+    return max(1, min(os.cpu_count() or 1, (mem[2] - 2 * 2**30) // (2 * 2**30)))
+
+
+def gcc_link_env(env, parallel):
+    candidates = {name: shutil.which(name) for name in ("mingw32-make", "make")}
+    info = dict(candidates=candidates, requested=parallel)
+    for path in candidates.values():
+        if not path:
+            continue
+        check = subprocess.run([path, "--version"], capture_output=True, text=True, errors="replace")
+        if check.returncode == 0 and "GNU Make" in check.stdout:
+            env["MAKE"] = Path(path).as_posix()
+            info.update(selected=env["MAKE"], version=check.stdout.splitlines()[0])
+            break
+    if "selected" not in info:
+        print("::warning::No GNU Make found for GCC LTO parallelism")
+    record("settings", "gcc_lto", info)
+    print("GCC LTO", info, flush=True)
 
 
 def configure_storage(work, mode):

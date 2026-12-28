@@ -13,7 +13,7 @@ from qt_source import prepare_sources
 from qt_host import restore
 from diagnostics import mark, record, ninja
 from diagnostics.artifacts import inventory
-from qt_performance import archive_sdk, configure_storage, gcc_probe, jobs
+from qt_performance import archive_sdk, configure_storage, executable_sizes, gcc_probe, jobs, gcc_link_env
 
 DIST = Path(os.environ.get("AB_DIST", ROOT / "dist"))
 
@@ -78,7 +78,9 @@ def compile_qt(build, env, parallel):
 def preset_env(work, plan, target):
     static = plan["runtime"] == "static"
     microsoft = target in ("msvc", "clang-cl")
+    pch = {"msvc": plan.get("msvc_pch", False), "mingw-gcc": plan.get("gcc_pch", True)}.get(target, True)
     return dict(os.environ, AB_ROOT=work.as_posix(), AB_PROFILE=plan["profile"],
+                AB_DISABLE_PCH="OFF" if pch else "ON",
                 AB_PRESETS_DIR=(ROOT / "cmake/presets").as_posix(),
                 AB_VERSION=plan["version"], AB_LTO="ON" if plan["lto"] else "OFF",
                 AB_CRT_SUFFIX="" if static else "DLL",
@@ -148,6 +150,10 @@ def verify_consumer(work, plan, target, env, workaround):
     app = work / "app"
     mark("consumer.configure")
     options = ["-DQT_GCC_COMDAT_WORKAROUND=ON"] if workaround else []
+    if target == "mingw-gcc" and plan["lto"]:
+        parallel = int(env["AB_JOBS"])
+        gcc_link_env(env, parallel)
+        options.append(f"-DGCC_LTO_JOBS={parallel}")
     run("cmake", "--preset", "test-" + target, *options, cwd=project, env=env)
     check_origins(work)
     cmd = ["cmake", "--build", app, "--verbose"]
@@ -192,7 +198,9 @@ def verify_consumer(work, plan, target, env, workaround):
         paths.append(Path(shutil.which("g++" if target == "mingw-gcc" else "clang++")).parent)
     mark("consumer.execute")
     run(exe, cwd=app, env=dict(os.environ, PATH=os.pathsep.join(map(str, paths))))
+    mark("consumer.measure")
     verification = dict(imports=dlls, gcc_comdat_workaround=workaround, exe_bytes=exe.stat().st_size)
+    verification.update(executable_sizes(exe, target))
     for key, value in verification.items():
         record("verification", key, value)
     return verification
@@ -217,6 +225,8 @@ def qt(plan, target, installed):
     mark("configure")
     preset = "qt-" + target
     env = preset_env(work, plan, target)
+    env["AB_JOBS"] = str(parallel)
+    record("settings", "pch_requested", env["AB_DISABLE_PCH"] == "OFF")
     save(src / "CMakeUserPresets.json", dict(version=8, include=[
         (ROOT / "packages/qt/CMakePresets.json").as_posix()]))
     run("cmake", "--preset", preset, cwd=src, env=env)
