@@ -1,0 +1,26 @@
+name: Qt performance comparison
+run-name: Qt 6.12.1 · ${{ github.ref_name }}
+on:
+  push:
+    branches: [ci/qt-6121-lto, ci/qt-6121-plain]
+
+permissions:
+  contents: write
+  actions: read
+  id-token: write
+  attestations: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/_build.yml
+    with:
+      package: qt
+      product: Qt SDK
+      publish: false
+      options: >-
+        {"version":"6.12.1","profile":"essentials","runtime":"static",
+         "msvc_version":"18.13.2","clang_cl_version":"23.1.7",
+         "mingw_gcc_version":"16.2.0-rt_v14-rev1","llvm_mingw_version":"20261215",
+         "parallel":"4","ntfs":"off","msvc_pch":true,"gcc_pch":false,
+         "lto":${{ github.ref_name == 'ci/qt-6121-lto' }},
+         "archive":"${{ github.ref_name == 'ci/qt-6121-lto' && 'compare' || 'auto' }}"}
