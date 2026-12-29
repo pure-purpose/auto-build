@@ -5,7 +5,7 @@ on:
       version: {description: Qt 6.x.y (6.5 or newer), required: true, type: string}
       toolchain:
         type: choice
-        options: [all, msvc, clang-cl, mingw-gcc, llvm-mingw]
+        options: [all, llvm, msvc, clang-cl, mingw-gcc, llvm-mingw]
       msvc_version: {description: VS 2026 Stable (also for clang-cl), type: string, default: latest}
       clang_cl_version: {description: LLVM version, type: string, default: latest}
       mingw_gcc_version: {description: MinGW GCC release tag, type: string, default: latest}
@@ -19,6 +19,10 @@ on:
         type: choice
         options: [static, dynamic]
       lto: {type: boolean, default: true}
+      llvm_lto:
+        description: LLVM LTO mode (only when LTO is enabled)
+        type: choice
+        options: [thin, full]
       ntfs:
         description: NTFS compression (auto compresses build tree below 96 GiB free)
         type: choice

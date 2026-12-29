@@ -77,7 +77,9 @@ def plan(package, opts):
     version, src = source(package, opts.get("version", "").strip(), cfg)
     targets = cfg["targets"]
     selected = opts.get("toolchain", "all")
-    if selected != "all":
+    if package == "qt" and selected == "llvm":
+        targets = ["clang-cl", "llvm-mingw"]
+    elif selected != "all":
         if selected not in targets:
             raise ValueError(selected)
         targets = [selected]
@@ -114,6 +116,9 @@ def plan(package, opts):
             raise ValueError(runtime)
         result.update(profile=profile, modules=cfg["profiles"][profile], lto=opts.get("lto", True),
                       runtime=runtime)
+        result["llvm_lto"] = opts.get("llvm_lto", "thin")
+        if result["llvm_lto"] not in ("thin", "full"):
+            raise ValueError("llvm_lto")
         for key, default in (("msvc_pch", False), ("gcc_pch", True)):
             result[key] = opts.get(key, default)
             if not isinstance(result[key], bool):
@@ -132,4 +137,5 @@ if __name__ == "__main__":
     output("build", bool(result))
     if result:
         save("plan.json", result)
+        output("cross", "msvc" in result["targets"] and result.get("lto", False) and result.get("msvc_pch", False))
         output("matrix", {"target": result["targets"]})

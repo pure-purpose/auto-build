@@ -51,6 +51,12 @@ MSVC 的 AVX2 选项与 x86-64-v3 定义有差异。下游使用 LTO 时应匹�
 
 `msvc_pch` 和 `gcc_pch` 分别控制 MSVC 和 MinGW GCC 的预编译头，默认值分别为关闭和开启。两种 Clang 沿用原设置。报告中可对照 `pch_requested` 和实际生成的 `pch_tasks`。
 
+启用 `msvc_pch` 和 LTO 并构建 MSVC 时，另一台 Runner 会校验归档和工具版本，重新链接并运行验证程序。该步骤失败将阻止自动发布。通过只能说明本次 SDK 和工具链组合在干净环境中可用。
+
+`toolchain=llvm` 同时构建 clang-cl 和 LLVM-MinGW。开启 LTO 后，`llvm_lto` 可选 `thin`（默认）或 `full`，作用于 SDK 和验证程序。ThinLTO 的验证链接按 `parallel` 设置后端并发数。Full LTO 可能显著增加峰值内存和链接时间。
+
+验证程序对 JSON 解析与序列化、图像缩放各预热一次，再各测七次。报告展示中位数（毫秒），原始样本和校验值在 `verification.json` 的 `benchmark` 中。比较时需核对 CPU 型号和负载。不同 Runner 上的微基准只能作为参考。MSVC ABI 验证程序显式使用 `/OPT:REF,ICF`，MinGW 另测移除符号后的副本大小。
+
 `archive=compare` 对同一份 SDK 分别压缩、解压三个等级，最后测试并保留自动选择的等级。额外两轮计入总时长，报告中的 Pack 仅指保留的归档。建议对照时固定版本、工具链、模块和其他参数，每次只改变一个变量。原构建参数为 `ntfs=on`、`parallel=4`、`archive=5`。
 
 GCC LTO 验证程序按编译并发数显式请求 `-flto=N`，优先使用工具链的 `mingw32-make`，其次查找 `make`。诊断记录候选路径、GNU Make 版本和详细链接日志。实际并发度以 `resources.csv` 中的 `lto1.count` 为准。

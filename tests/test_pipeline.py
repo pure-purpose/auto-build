@@ -16,6 +16,7 @@ import qt_source
 import qt_host
 import release
 import resolve
+import verify_msvc
 from common import save, sha
 
 
@@ -199,6 +200,44 @@ target_link_libraries(app PRIVATE foo)
         one = resolve.plan("qt", {"toolchain": "clang-cl", "lto": False})
         self.assertEqual(set(one["tools"]), {"msvc", "clang-cl"})
         self.assertFalse(one["lto"])
+        self.assertTrue(plan["gcc_pch"])
+        self.assertFalse(plan["msvc_pch"])
+        self.assertEqual(plan["llvm_lto"], "thin")
+        llvm = resolve.plan("qt", {"toolchain": "llvm", "llvm_lto": "full"})
+        self.assertEqual(llvm["targets"], ["clang-cl", "llvm-mingw"])
+        self.assertEqual(set(llvm["tools"]), {"msvc", "clang-cl", "llvm-mingw"})
+        with self.assertRaises(ValueError):
+            resolve.plan("qt", {"llvm_lto": "bad"})
+
+    def test_llvm_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for target, flags in (("clang-cl", "/clang:-march=x86-64-v3 -MT"),
+                                  ("llvm-mingw", "-march=x86-64-v3 -O3")):
+                for mode in ("thin", "full"):
+                    save(work / "compile_commands.json", [
+                        dict(file="qcoreapplication.cpp", command=f"{flags} -flto={mode}")])
+                    plan = dict(llvm_lto=mode, lto=True, runtime="static")
+                    self.assertIn("-flto=" + mode, build.verify_flags(work, target, plan))
+                    plan["llvm_lto"] = "full" if mode == "thin" else "thin"
+                    with self.assertRaises(ValueError):
+                        build.verify_flags(work, target, plan)
+
+    def test_relink_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            plan = dict(run="123", lto=True, msvc_pch=True)
+            installed = dict(info={"cl": "exact"}, tools={"msvc": {}})
+            archive = work / "sdk.7z.001"
+            archive.write_bytes(b"test")
+            save(work / "msvc.json", dict(**plan, installed=installed["info"], tools=installed["tools"],
+                                          target="msvc", assets={archive.name: sha(archive)}, host={}))
+            self.assertEqual(verify_msvc.check_sdk(work, plan, installed), (archive, {}))
+            with self.assertRaisesRegex(ValueError, "toolchain"):
+                verify_msvc.check_sdk(work, plan, dict(installed, info={}))
+            archive.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "archive"):
+                verify_msvc.check_sdk(work, plan, installed)
 
     @patch.dict(os.environ, SCHEDULE="true")
     @patch("resolve.capture", side_effect=["abc refs/tags/v4.9.0\nxyz refs/tags/v4.10.0\nxyz refs/tags/v5.0.0-rc",

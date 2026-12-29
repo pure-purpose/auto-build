@@ -2,6 +2,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import time
 import zipfile
@@ -80,6 +81,7 @@ def preset_env(work, plan, target):
     microsoft = target in ("msvc", "clang-cl")
     pch = {"msvc": plan.get("msvc_pch", False), "mingw-gcc": plan.get("gcc_pch", True)}.get(target, True)
     return dict(os.environ, AB_ROOT=work.as_posix(), AB_PROFILE=plan["profile"],
+                AB_LLVM_LTO=plan.get("llvm_lto", "thin"),
                 AB_DISABLE_PCH="OFF" if pch else "ON",
                 AB_PRESETS_DIR=(ROOT / "cmake/presets").as_posix(),
                 AB_VERSION=plan["version"], AB_LTO="ON" if plan["lto"] else "OFF",
@@ -98,6 +100,10 @@ def verify_flags(build, target, plan):
     lto = [f for f in flags if f in ("-GL", "/GL") or f.startswith("-flto")]
     if isa not in flags or bool(lto) != plan["lto"]:
         raise ValueError(f"Unexpected ISA or LTO in {core}")
+    if target in ("clang-cl", "llvm-mingw") and plan["lto"]:
+        expected = "-flto=" + plan.get("llvm_lto", "thin")
+        if not lto or any(flag != expected for flag in lto):
+            raise ValueError(f"Expected {expected} in {core}")
     result = [isa, *lto]
     if target in ("msvc", "clang-cl"):
         crt = "MT" if plan["runtime"] == "static" else "MD"
@@ -154,6 +160,8 @@ def verify_consumer(work, plan, target, env, workaround):
         parallel = int(env["AB_JOBS"])
         gcc_link_env(env, parallel)
         options.append(f"-DGCC_LTO_JOBS={parallel}")
+    if target in ("clang-cl", "llvm-mingw") and plan["lto"] and env["AB_LLVM_LTO"] == "thin":
+        options.append("-DTHINLTO_JOBS=" + env["AB_JOBS"])
     run("cmake", "--preset", "test-" + target, *options, cwd=project, env=env)
     check_origins(work)
     cmd = ["cmake", "--build", app, "--verbose"]
@@ -197,9 +205,16 @@ def verify_consumer(work, plan, target, env, workaround):
     if not static and target in ("mingw-gcc", "llvm-mingw"):
         paths.append(Path(shutil.which("g++" if target == "mingw-gcc" else "clang++")).parent)
     mark("consumer.execute")
-    run(exe, cwd=app, env=dict(os.environ, PATH=os.pathsep.join(map(str, paths))))
+    runtime_env = dict(os.environ, PATH=os.pathsep.join(map(str, paths)))
+    run(exe, cwd=app, env=runtime_env)
+    mark("consumer.benchmark")
+    run(exe, "--benchmark", cwd=app, env=runtime_env)
+    benchmark = json.loads((app / "benchmark.json").read_bytes())
+    for data in benchmark.values():
+        data["median_ms"] = statistics.median(data["samples_ms"])
+    print("Runtime benchmark:", benchmark, flush=True)
     mark("consumer.measure")
-    verification = dict(imports=dlls, gcc_comdat_workaround=workaround, exe_bytes=exe.stat().st_size)
+    verification = dict(benchmark=benchmark, imports=dlls, gcc_comdat_workaround=workaround, exe_bytes=exe.stat().st_size)
     verification.update(executable_sizes(exe, target))
     for key, value in verification.items():
         record("verification", key, value)
@@ -256,6 +271,8 @@ def qt(plan, target, installed):
     save(sdk / "toolchain.lock.json", {"tools": installed["tools"]})
     isa = "avx2" if target == "msvc" else "v3"
     opt = "thinlto" if "-flto=thin" in flags else ("lto" if plan["lto"] else "no-lto")
+    if "-flto=full" in flags:
+        opt = "fulllto"
     version = installed["tools"][target]["version"]
     name = (f"qt-{plan['version']}-{plan['profile']}-win-x64-{isa}-{target}-{version}"
             f"-static-{plan['runtime']}-crt-{opt}.7z")

@@ -1,0 +1,12 @@
+# CMake initializes Clang IPO flags during project(), after reading the preset.
+if("$ENV{AB_LLVM_LTO}" STREQUAL "full")
+    foreach(lang C CXX)
+        foreach(kind COMPILE LINK)
+            set(flag_var "CMAKE_${lang}_${kind}_OPTIONS_IPO")
+            if(DEFINED ${flag_var})
+                string(REPLACE "-flto=thin" "-flto=full" ${flag_var} "${${flag_var}}")
+            endif()
+        endforeach()
+    endforeach()
+    unset(flag_var)
+endif()

@@ -39,6 +39,7 @@
       "inherits": "msvc-abi",
       "cacheVariables": {
         "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_PROJECT_INCLUDE": "$env{AB_PRESETS_DIR}/llvm.cmake",
         "CMAKE_CXX_COMPILER": "clang-cl",
         "CMAKE_AR": "llvm-lib",
         "CMAKE_LINKER_TYPE": "LLD",
@@ -74,6 +75,7 @@
       "inherits": "mingw",
       "cacheVariables": {
         "CMAKE_C_COMPILER": "clang",
+        "CMAKE_PROJECT_INCLUDE": "$env{AB_PRESETS_DIR}/llvm.cmake",
         "CMAKE_CXX_COMPILER": "clang++",
         "CMAKE_AR": "llvm-ar",
         "CMAKE_RANLIB": "llvm-ranlib",

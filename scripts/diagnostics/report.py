@@ -51,11 +51,11 @@ def phases(events, rows, status):
 
 
 def table(items):
-    lines = ["| Target | Status | Total s | Build s | Pack s | Smoke link s | SDK MiB | Archive MiB | EXE MiB | Stripped MiB | Peak RAM MiB |",
-             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    lines = ["| Target | Status | Total s | Build s | Pack s | Smoke link s | SDK MiB | Archive MiB | EXE MiB | Stripped MiB | JSON ms | Scale ms | Peak RAM MiB |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for item in items:
         keys = ("target", "status", "seconds", "build_s", "pack_s", "link_s", "sdk_mib", "archive_mib",
-                "exe_mib", "stripped_mib", "peak_ram_mib")
+                "exe_mib", "stripped_mib", "json_ms", "scale_ms", "peak_ram_mib")
         lines.append("| " + " | ".join(str(item[k]) if item.get(k) is not None else "—" for k in keys) + " |")
     return "\n".join(lines)
 
@@ -64,6 +64,8 @@ def render(plan, items):
     header = f"## {plan['package']} {plan['version']} · run {plan['run']}"
     if "lto" in plan:
         header += f" · {plan['profile']} · LTO {plan['lto']} · {plan['runtime']} CRT"
+        if plan["lto"] and any(item.get("llvm_lto") for item in items):
+            header += f" · LLVM {plan.get('llvm_lto', 'thin')}"
     return header + "\n\n" + table(items) + "\n"
 
 
@@ -107,6 +109,7 @@ def finish(out, plan, target, status):
         options["pch_tasks"] = build["groups"].get("pch", {}).get("count", 0)
     compile_ms = sum(ninja.get(key, {}).get("groups", {}).get("compile", {}).get("ms", 0)
                      for key in ("first_attempt", "consumer"))
+    benchmark = verify.get("benchmark", {})
     summary = dict(target=target, run=plan["run"], status=status, seconds=round(sum(p["seconds"] for p in timings), 2),
                    package=plan["package"], version=plan["version"], profile=plan.get("profile"),
                    lto=plan.get("lto"), runtime=plan.get("runtime"), cpu=env.get("cpu"), ram_mib=env.get("ram_mib"),
@@ -115,6 +118,9 @@ def finish(out, plan, target, status):
                    build_s=times.get("compile"), pack_s=times.get("compress"), link_s=link/1000 if link else None,
                    sdk_mib=mib(sizes.get("sdk", {}).get("total", {}).get("bytes")),
                    archive_mib=mib(sizes.get("archive", {}).get("bytes")), exe_mib=mib(verify.get("exe_bytes")),
+                   llvm_lto=plan.get("llvm_lto") if plan.get("lto") and target in ("clang-cl", "llvm-mingw") else None,
+                   json_ms=benchmark.get("json", {}).get("median_ms"),
+                   scale_ms=benchmark.get("scale", {}).get("median_ms"),
                    stripped_mib=mib(verify.get("stripped_bytes")),
                    peak_ram_mib=usage.get("used_mib", {}).get("max"), settings=options, toolchain=installed,
                    retry_count=int("consumer.retry" in times), gcc_comdat_workaround=verify.get("gcc_comdat_workaround"))

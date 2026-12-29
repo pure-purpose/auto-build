@@ -1,3 +1,4 @@
+#include "benchmark.h"
 #include <QApplication>
 #include <QSqlDatabase>
 #include <QSslSocket>
@@ -18,5 +19,5 @@ int main(int argc, char **argv) {
     engine.loadFromModule("Smoke", "Main");
     if (engine.rootObjects().isEmpty()) return 3;
 #endif
-    return 0;
+    return app.arguments().contains(QStringLiteral("--benchmark")) ? benchmark() : 0;
 }
