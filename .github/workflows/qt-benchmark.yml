@@ -1,0 +1,26 @@
+name: Qt P0 comparison
+run-name: Qt 6.12.1 · ${{ github.ref_name }}
+on:
+  push:
+    branches: [ci/qt-p0-thin, ci/qt-p0-full]
+
+permissions:
+  contents: write
+  actions: read
+  id-token: write
+  attestations: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/_build.yml
+    with:
+      package: qt
+      product: Qt SDK
+      publish: false
+      options: >-
+        {"version":"6.12.1","profile":"essentials","runtime":"static",
+         "msvc_version":"18.13.2","clang_cl_version":"23.1.7",
+         "mingw_gcc_version":"16.2.0-rt_v14-rev1","llvm_mingw_version":"20261215",
+         "parallel":"4","ntfs":"off","msvc_pch":true,"gcc_pch":true,"lto":true,
+         "archive":"auto","toolchain":"${{ github.ref_name == 'ci/qt-p0-full' && 'llvm' || 'all' }}",
+         "llvm_lto":"${{ github.ref_name == 'ci/qt-p0-full' && 'full' || 'thin' }}"}
