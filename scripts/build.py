@@ -79,7 +79,7 @@ def compile_qt(build, env, parallel):
 def preset_env(work, plan, target):
     static = plan["runtime"] == "static"
     microsoft = target in ("msvc", "clang-cl")
-    pch = {"msvc": plan.get("msvc_pch", False), "mingw-gcc": plan.get("gcc_pch", True)}.get(target, True)
+    pch = {"msvc": plan.get("msvc_pch", True), "mingw-gcc": plan.get("gcc_pch", True)}.get(target, True)
     return dict(os.environ, AB_ROOT=work.as_posix(), AB_PROFILE=plan["profile"],
                 AB_LLVM_LTO=plan.get("llvm_lto", "thin"),
                 AB_DISABLE_PCH="OFF" if pch else "ON",

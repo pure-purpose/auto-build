@@ -112,8 +112,12 @@ def gcc_probe(work):
         return affected
 
 
-def archive_sdk(sdk, archive, test, setting, fast):
-    level = (1 if fast else 5) if setting in ("auto", "compare") else int(setting)
+def archive_level(setting, msvc_lto):
+    return (3 if msvc_lto else 5) if setting in ("auto", "compare") else int(setting)
+
+
+def archive_sdk(sdk, archive, test, setting, msvc_lto):
+    level = archive_level(setting, msvc_lto)
     record("settings", "archive_level", level)
     mark("sdk.inventory")
     sizes = inventory(sdk)

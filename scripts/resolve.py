@@ -119,8 +119,8 @@ def plan(package, opts):
         result["llvm_lto"] = opts.get("llvm_lto", "thin")
         if result["llvm_lto"] not in ("thin", "full"):
             raise ValueError("llvm_lto")
-        for key, default in (("msvc_pch", False), ("gcc_pch", True)):
-            result[key] = opts.get(key, default)
+        for key in ("msvc_pch", "gcc_pch"):
+            result[key] = opts.get(key, True)
             if not isinstance(result[key], bool):
                 raise ValueError(key)
         for key, choices in {"ntfs": ("auto", "on", "off"), "parallel": ("auto", "2", "4", "6", "8"),

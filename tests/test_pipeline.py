@@ -201,7 +201,11 @@ target_link_libraries(app PRIVATE foo)
         self.assertEqual(set(one["tools"]), {"msvc", "clang-cl"})
         self.assertFalse(one["lto"])
         self.assertTrue(plan["gcc_pch"])
-        self.assertFalse(plan["msvc_pch"])
+        self.assertTrue(plan["msvc_pch"])
+        self.assertEqual(plan["targets"], ["msvc", "clang-cl", "mingw-gcc", "llvm-mingw"])
+        self.assertEqual(plan["profile"], "essentials")
+        self.assertEqual(plan["archive"], "auto")
+        self.assertFalse(resolve.plan("qt", {"msvc_pch": False})["msvc_pch"])
         self.assertEqual(plan["llvm_lto"], "thin")
         llvm = resolve.plan("qt", {"toolchain": "llvm", "llvm_lto": "full"})
         self.assertEqual(llvm["targets"], ["clang-cl", "llvm-mingw"])
@@ -268,6 +272,24 @@ target_link_libraries(app PRIVATE foo)
         for key, val in [("head_branch", "dev"), ("event", "pull_request"), ("conclusion", "failure")]:
             with self.assertRaises(ValueError):
                 release.validate_run({**meta, key: val}, "main", False)
+
+    def test_qt_release_matrix(self):
+        plan = dict(profile="essentials", modules=["qtbase"], runtime="static", lto=True,
+                    targets=["msvc", "clang-cl"])
+        reports = [dict(target="msvc", flags=["/arch:AVX2", "/GL"], assets=["a.7z.001", "a.7z.002"]),
+                   dict(target="clang-cl", flags=["-flto=thin"], assets=["b.7z"])]
+        notes = "\n".join(release.qt_matrix(plan, reports))
+        self.assertIn("| msvc | `/arch:AVX2` `/GL` | 2 |", notes)
+        self.assertIn("-flto=thin", notes)
+        self.assertIn("toolchains.lock.json", notes)
+        self.assertIn("lld-link", notes)
+        self.assertIn("/LTCG", notes)
+        plan.update(targets=["mingw-gcc"], lto=False, runtime="dynamic")
+        notes = "\n".join(release.qt_matrix(plan, [dict(target="mingw-gcc", assets=["c.7z"])]))
+        self.assertIn("dynamic CRT", notes)
+        self.assertNotIn("LTO enabled", notes)
+        self.assertNotIn("msvc", notes)
+        self.assertNotIn("lld-link", notes)
 
     def test_release_integrity(self):
         with tempfile.TemporaryDirectory() as root:

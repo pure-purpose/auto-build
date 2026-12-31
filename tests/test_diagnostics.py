@@ -17,11 +17,19 @@ import resolve
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_archive_level(self):
+        for setting in ("auto", "compare"):
+            self.assertEqual(qt.archive_level(setting, True), 3)
+            self.assertEqual(qt.archive_level(setting, False), 5)
+        for explicit in ("1", "3", "5"):
+            for msvc_lto in (True, False):
+                self.assertEqual(qt.archive_level(explicit, msvc_lto), int(explicit))
+
     def test_pch_selection(self):
         plan = dict(profile="essentials", runtime="static", version="6.12.1", lto=True, modules=["qtbase"])
-        for target, default, experiment in (("msvc", "ON", "OFF"), ("mingw-gcc", "OFF", "ON"),
+        for target, default, experiment in (("msvc", "OFF", "ON"), ("mingw-gcc", "OFF", "ON"),
                                             ("llvm-mingw", "OFF", "OFF"), ("clang-cl", "OFF", "OFF")):
-            changed = dict(plan, msvc_pch=True, gcc_pch=False)
+            changed = dict(plan, msvc_pch=False, gcc_pch=False)
             self.assertEqual(build.preset_env(Path.cwd(), plan, target)["AB_DISABLE_PCH"], default)
             self.assertEqual(build.preset_env(Path.cwd(), changed, target)["AB_DISABLE_PCH"], experiment)
 
@@ -151,7 +159,7 @@ class DiagnosticTests(unittest.TestCase):
             with patch("qt_performance.record") as rec:
                 qt.archive_sdk(sdk, work / "sdk.7z", work / "verify", "compare", True)
             levels = [c.args[1] for c in rec.call_args_list if c.args[0] == "archive-benchmark"]
-            self.assertEqual(levels, ["mx3", "mx5", "mx1"])
+            self.assertEqual(levels, ["mx1", "mx5", "mx3"])
             self.assertEqual((work / "verify/library.lib").read_bytes(), b"test" * 1024)
             self.assertTrue((work / "sdk.7z").is_file())
             self.assertFalse(sdk.exists())

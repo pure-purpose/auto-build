@@ -31,10 +31,10 @@ on:
         description: Compile jobs (auto budgets 2 GiB per job)
         type: choice
         options: [auto, '2', '4', '6', '8']
-      msvc_pch: {description: MSVC precompiled headers, type: boolean, default: false}
+      msvc_pch: {description: MSVC precompiled headers (fresh runner relink with LTO), type: boolean, default: true}
       gcc_pch: {description: MinGW GCC precompiled headers, type: boolean, default: true}
       archive:
-        description: 7-Zip level (compare tests 1/3/5 on the same SDK)
+        description: 7-Zip level (auto uses 3 for MSVC LTO and 5 otherwise)
         type: choice
         options: [auto, '1', '3', '5', compare]
       publish: {type: boolean, default: false}

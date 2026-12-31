@@ -64,6 +64,29 @@ def collect(plan, folder):
     return reports, tools
 
 
+def qt_matrix(plan, reports):
+    lines = [f"Static Qt · {plan['profile']} · Release · {plan['runtime']} CRT",
+             ", ".join(plan["modules"]), "",
+             "| SDK | CPU and compiler flags | Archive parts |",
+             "| --- | --- | ---: |"]
+    for report in reports:
+        flags = " ".join(f"`{flag}`" for flag in report.get("flags", [])) or "—"
+        lines.append(f"| {report['target']} | {flags} | {len(report['assets'])} |")
+    lines += ["", "Choose the SDK matching your compiler, CPU and runtime. "
+              "For split archives, download all parts together and extract from `.7z.001`.", ""]
+    if plan["lto"]:
+        lines += ["**LTO enabled.** Match the compiler and linker versions listed below. "
+                  "Use `toolchains.lock.json` from this release to reproduce the toolchain selection.", ""]
+        if "msvc" in plan["targets"]:
+            lines += ["MSVC `/GL` requires exactly matching build tools, including minor updates. "
+                      "Link with `/LTCG`.", ""]
+        if "clang-cl" in plan["targets"]:
+            lines += ["Use `lld-link` for clang-cl. Keep LLVM bitcode separate from MSVC `/GL` objects.", ""]
+    if {"mingw-gcc", "llvm-mingw"}.intersection(plan["targets"]):
+        lines += ["Do not mix MinGW GCC (libstdc++) and LLVM-MinGW (libc++).", ""]
+    return lines
+
+
 def prepare():
     env = os.environ
     source = env["SOURCE_RUN"]
@@ -81,16 +104,13 @@ def prepare():
     reports, tools = collect(plan, folder)
     lines = [f"Windows x64 · [Build {source}]({meta['html_url']}) · {plan['commit']}", ""]
     if package == "qt":
-        lines += ["Static Qt · " + plan["profile"], ", ".join(plan["modules"]), ""]
+        lines += qt_matrix(plan, reports)
         if "host" in reports[0]:
             host = reports[0]["host"]
             lines += [f"Target runtime: {plan['runtime']}. Build tools are external.",
                       f"Install Qt {host['version']} ({host['arch']}) and pass its root as QT_HOST_PATH.",
                       "Host components: " + ", ".join(sorted(host["packages"])),
                       "Set QT_FORCE_FIND_TOOLS=ON and CMAKE_PREFIX_PATH to the extracted static SDK only.", ""]
-        if plan["lto"]:
-            lines += ["**LTO enabled.** Use the matching distribution below. MSVC /GL requires "
-                      "exactly matching build tools, including minor updates. Use lld-link for clang-cl.", ""]
     for r in reports:
         lines += ["### " + r["target"]]
         if "-Wa,-mbig-obj" in r.get("flags", []):

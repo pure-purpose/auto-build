@@ -14,6 +14,19 @@ Windows x64 静态库构建仓库。GitHub Actions 负责调度，CMake Presets 
 
 GitHub Release 使用仓库 GITHUB_TOKEN，需要允许 Actions 写入 Contents 与 Attestations，且仓库支持构建证明。仅发布任务请求这些权限。配置仓库 Secret NUGET_KEY 后，稳定版 SkiaSharp 还会推送 NuGet，重复版本跳过。未配置时仅发布 GitHub Release。过去的 v* 标签不再触发任务，versions/last-built.txt 仅保留历史记录。
 
+## Qt 默认发布矩阵
+
+在 Build Qt 中填写版本号，保留其余默认值即可构建四份 Windows x64 静态 SDK。均使用 Essentials、Release、静态 CRT、LTO 和预编译头。默认只上传构建产物，发布时勾选 `publish` 或在构建成功后单独运行发布工作流。
+
+| 目标 | 优化 | CPU 选项 | LTO | 7-Zip | 跨 Runner 重新链接 |
+|---|---|---|---|---|---|
+| MSVC | /O2 | /arch:AVX2 | /GL + /LTCG | 3 | 是 |
+| clang-cl | /O2 | x86-64-v3 | ThinLTO | 5 | 否 |
+| MinGW GCC | -O3 | x86-64-v3 | GCC LTO | 5 | 否 |
+| LLVM-MinGW | -O3 | x86-64-v3 | ThinLTO | 5 | 否 |
+
+单工具链、Base、动态 CRT、非 LTO 和 LLVM Full LTO 可按需手动选择。发布说明根据实际构建结果生成。SDK 以 1900 MiB 分卷，下载时请按目标选齐所有分卷。
+
 ## 工具链
 
 留空或 latest 从下列发行源选取最新可用的稳定 Windows x64 包。GitHub 发行源检查最近 30 个发布，跳过预览和不提供目标文件的记录。明确指定的版本缺失时任务失败。工具链更新本身不会触发构建。
@@ -37,7 +50,7 @@ MSVC 的 AVX2 选项与 x86-64-v3 定义有差异。下游使用 LTO 时应匹�
 
 1. `resolve` 固定源码 ZIP、SHA-256、模块及工具链。每个 Runner 独立下载和选择性解压，避免上传和再解压多 GB 的源码树。工具链、临时文件、源码、构建树、安装目录和归档共用一个新目录，优先选系统、工作区和 Runner 临时目录所在卷中可用空间最多的卷。
 2. `host` 读取 Qt 官方 Windows 在线安装器索引，校验索引及各组件的 SHA-256，用同版本动态 Qt 提供 moc、uic、rcc 等工具。essentials 还需要 Qt Declarative、Shader Tools、SVG 和 Qt Tools。四个编译器共享同一份 `qt-host` 临时 Artifact，保留一天。过期后需重跑准备任务。Release 只读取 plan 和 sdk-*，无需该临时文件。
-3. [Windows 预设](cmake/presets/windows.json)定义编译器、指令集和 IPO。[Qt 预设](packages/qt/CMakePresets.json)定义目标 SDK 和消费端配置。启用 LTO 时由 CMake 管理 IPO，保留 Qt Quick 的 MSVC 例外。仅 MSVC 关闭 PCH。MinGW 使用 -O3，LLVM-MinGW 使用 LLD。
+3. [Windows 预设](cmake/presets/windows.json)定义编译器、指令集和 IPO。[Qt 预设](packages/qt/CMakePresets.json)定义目标 SDK 和消费端配置。启用 LTO 时由 CMake 管理 IPO，保留 Qt Quick 的 MSVC 例外。四个目标默认开启 PCH。MinGW 使用 -O3，LLVM-MinGW 使用 LLD。
 4. [补丁目录](packages/qt/patches/6.12.1)按 Qt 版本组织。0005 和 0007 排除工具、应用及对应安装链接。MSVC LTO 构建 Shader Tools 时用 0002 关闭 glslang 单个源文件的 LTO。GCC LTO 用 0003 防止 AVX 汇编宏重复定义。其他版本优先使用同名版本目录，缺少时尝试 6.12.1 补丁，无法干净应用即失败。6.5 是输入下限，实际可用性取决于官方工具包和补丁兼容性。
 5. 安装后拒绝含 EXE 或 DLL 的目标 SDK。打包后移走原安装目录，解压到新目录，检查各模块和工具的实际路径，编译运行[消费端示例](packages/qt/tests/CMakeLists.txt)，验证 GUI、SQLite、Schannel 和可选 QML，并检查 DLL 依赖。
 
@@ -47,9 +60,9 @@ MSVC 的 AVX2 选项与 x86-64-v3 定义有差异。下游使用 LTO 时应匹�
 |---|---|---|
 | `ntfs` | 解压源码后可用空间低于 96 GiB 时仅压缩构建目录 | `on` 压缩构建、安装和验证目录，`off` 全部关闭 |
 | `parallel` | 预留 2 GiB 可用物理内存，每个任务预算 2 GiB，上限为逻辑处理器数 | 2、4、6、8 |
-| `archive` | MSVC LTO 用 7-Zip `-mx1`，其他用 `-mx5` | 1、3、5 或 `compare` |
+| `archive` | MSVC LTO 用 7-Zip `-mx3`，其他用 `-mx5` | 1、3、5 或 `compare` |
 
-`msvc_pch` 和 `gcc_pch` 分别控制 MSVC 和 MinGW GCC 的预编译头，默认值分别为关闭和开启。两种 Clang 沿用原设置。报告中可对照 `pch_requested` 和实际生成的 `pch_tasks`。
+`msvc_pch` 和 `gcc_pch` 分别控制 MSVC 和 MinGW GCC 的预编译头，默认均开启。两种 Clang 沿用原设置。报告中可对照 `pch_requested` 和实际生成的 `pch_tasks`。
 
 启用 `msvc_pch` 和 LTO 并构建 MSVC 时，另一台 Runner 会校验归档和工具版本，重新链接并运行验证程序。该步骤失败将阻止自动发布。通过只能说明本次 SDK 和工具链组合在干净环境中可用。
 
@@ -67,11 +80,11 @@ GCC LTO 会先编译并运行[多重继承测试](packages/qt/tests/gcc-probe)�
 
 使用 MinGW GCC 的 LTO 包时，所有参与 LTO 的 C/C++ 对象必须统一使用 BigObj。请在创建目标前设置 `add_compile_options(-Wa,-mbig-obj)`，覆盖应用、静态依赖和自动生成的 moc、QML 源文件。切换后请清理旧对象并重新编译。
 
-下载全部分卷并解压 .7z.001，单卷直接解压 .7z。单独安装与 SDK 同版本的官方动态 Qt（6.12.1 使用 msvc2022_64，包含所需工具组件）。构建时只让 CMake 从静态 SDK 查找目标库，动态 Qt 仅提供本机运行的工具。以默认静态 CRT 的 MSVC base 包为例，在匹配的 VS 开发环境中运行以下 PowerShell 命令。
+下载全部分卷并解压 .7z.001，单卷直接解压 .7z。单独安装与 SDK 同版本的官方动态 Qt（6.12.1 使用 msvc2022_64，包含所需工具组件）。构建时只让 CMake 从静态 SDK 查找目标库，动态 Qt 仅提供本机运行的工具。以默认静态 CRT 的 MSVC Essentials 包为例，在匹配的 VS 开发环境中运行以下 PowerShell 命令。
 
 ```powershell
 cmake -S packages/qt/tests -B build-smoke -G Ninja -DCMAKE_BUILD_TYPE=Release `
-  -DSDK_VERSION=6.12.1 -DPROFILE=base -DCMAKE_PREFIX_PATH=D:/sdk `
+  -DSDK_VERSION=6.12.1 -DPROFILE=essentials -DCMAKE_PREFIX_PATH=D:/sdk `
   -DQT_HOST_PATH=D:/Qt/6.12.1/msvc2022_64 -DQT_FORCE_FIND_TOOLS=ON `
   -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=ON `
   -DCMAKE_CXX_FLAGS=/arch:AVX2
